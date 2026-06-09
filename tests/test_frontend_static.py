@@ -4,6 +4,7 @@ import re
 
 INDEX_HTML = Path(__file__).resolve().parents[1] / "static" / "index.html"
 STYLE_CSS = Path(__file__).resolve().parents[1] / "static" / "css" / "style.css"
+GOLD_UI_CSS = Path(__file__).resolve().parents[1] / "static" / "css" / "gold-ui.css"
 CHART_JS = Path(__file__).resolve().parents[1] / "static" / "js" / "chart.js"
 CANDLESTICK_JS = Path(__file__).resolve().parents[1] / "static" / "js" / "candlestick.js"
 
@@ -22,6 +23,22 @@ def test_dashboard_scripts_use_deferred_loading():
 
     assert script_tags
     assert all("defer" in attrs for attrs in script_tags)
+
+
+def test_dashboard_uses_local_gold_ui_component_layer():
+    html = INDEX_HTML.read_text(encoding="utf-8")
+    css = GOLD_UI_CSS.read_text(encoding="utf-8")
+
+    assert "/static/css/gold-ui.css" in html
+    assert "gui-app" in html
+    assert "gui-card" in html
+    assert "gui-panel" in html
+    assert "gui-segmented" in html
+    assert "gui-field" in html
+    assert "gui-button" in html
+    assert "--gui-primary:" in css
+    assert ".gui-card" in css
+    assert ".gui-button" in css
 
 
 def test_lightweight_charts_script_uses_local_vendor_url():
@@ -76,6 +93,19 @@ def test_candlestick_script_supports_modern_lightweight_charts_and_deferred_layo
     assert "LightweightCharts.CandlestickSeries" in script
     assert "LightweightCharts.HistogramSeries" in script
     assert "window.requestAnimationFrame" in script
+
+
+def test_candlestick_script_renders_backend_analysis_and_overlays():
+    script = CANDLESTICK_JS.read_text(encoding="utf-8")
+
+    assert "ma5Series" in script
+    assert "ma10Series" in script
+    assert "setCandlestickOverlays" in script
+    assert "data.overlays" in script
+    assert "data.analysis" in script
+    assert "window.updateCandlestickChartContext(data.items, interval, data.analysis)" in script
+    assert "change_pct" in script
+    assert "amplitude_pct" in script
 
 
 def test_candlestick_script_has_library_loader_and_failure_fallback():
@@ -215,6 +245,11 @@ def test_dashboard_chart_script_renders_chart_status_summary():
 
     assert "function updateSingleChartStatus(chartType, status)" in script
     assert "function buildChartStatusFromMeta(chartType, meta)" in script
+    assert "backendAnalysis" in script
+    assert "history?.analysis" in script
+    assert "history?.overlays?.ma30" in script
+    assert "history?.overlays?.bb_upper" in script
+    assert "history?.overlays?.bb_lower" in script
     assert 'getEl("line-chart-status")' in script
     assert 'getEl("candlestick-chart-status")' in script
     assert 'updateSingleChartStatus(\n      "line"' in script
@@ -254,7 +289,7 @@ def test_dashboard_has_signal_performance_and_sr_slots():
     html = INDEX_HTML.read_text(encoding="utf-8")
 
     assert "<details" in html
-    assert 'class="details-panel"' in html
+    assert "details-panel" in html
     assert 'id="backtest-window"' in html
     assert 'id="backtest-signal-count"' in html
     assert 'id="backtest-evaluated-count"' in html

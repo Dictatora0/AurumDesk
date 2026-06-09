@@ -65,6 +65,33 @@ def test_candlestick_endpoint_returns_ohlc_data(client):
     assert "data_points" in candle
 
 
+def test_candlestick_endpoint_returns_real_data_analysis(client):
+    """K线端点应返回基于真实OHLC序列的结构分析和均线覆盖数据"""
+    seed_candlestick_data()
+
+    response = client.get("/api/price/candlestick?days=1&interval=1h")
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["items"]
+    assert "analysis" in data
+    assert data["analysis"]["sample_count"] == len(data["items"])
+    assert data["analysis"]["state"]
+    assert data["analysis"]["detail"]
+    assert data["analysis"]["confidence"] in {"low", "medium", "high"}
+    assert data["analysis"]["latest"]["pattern"]
+    assert data["analysis"]["latest"]["direction"] in {"up", "down", "flat"}
+    assert isinstance(data["analysis"]["signals"], list)
+    assert "overlays" in data
+    assert "ma5" in data["overlays"]
+    assert "ma10" in data["overlays"]
+    assert "change_pct" in data["items"][-1]
+    assert "amplitude_pct" in data["items"][-1]
+    assert "body_pct" in data["items"][-1]
+    assert "upper_wick_pct" in data["items"][-1]
+    assert "lower_wick_pct" in data["items"][-1]
+
+
 def test_candlestick_ohlc_values_are_correct(client):
     """测试K线OHLC值的正确性"""
     seed_candlestick_data()
@@ -128,6 +155,20 @@ def test_candlestick_empty_data(client):
 
     assert response.status_code == 200
     assert data["items"] == []
+    assert data["analysis"]["state"] == "暂无K线数据"
+    assert data["overlays"]["ma5"] == []
+
+
+def test_candlestick_v1_route_returns_analysis_payload(client):
+    seed_candlestick_data()
+
+    response = client.get("/api/v1/price/candlestick?days=1&interval=1h")
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["items"]
+    assert data["analysis"]["sample_count"] == len(data["items"])
+    assert "ma5" in data["overlays"]
 
 
 def test_candlestick_endpoint_ignores_stale_price_regime(client):

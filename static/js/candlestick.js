@@ -11,6 +11,8 @@ const LIGHTWEIGHT_CHARTS_SOURCES = [
 let candlestickChart = null;
 let candlestickSeries = null;
 let activitySeries = null;
+let ma5Series = null;
+let ma10Series = null;
 let currentChartType = "line"; // "line" or "candlestick"
 let currentInterval = "1h";
 let pendingCandlestickController = null;
@@ -233,11 +235,39 @@ function initCandlestickChart() {
     }
   );
 
-  if (!candlestickSeries || !activitySeries) {
+  ma5Series = addChartSeries(
+    candlestickChart,
+    "addLineSeries",
+    LightweightCharts.LineSeries,
+    {
+      color: "#1e40af",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      title: "MA5",
+    }
+  );
+
+  ma10Series = addChartSeries(
+    candlestickChart,
+    "addLineSeries",
+    LightweightCharts.LineSeries,
+    {
+      color: "#c47a11",
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      title: "MA10",
+    }
+  );
+
+  if (!candlestickSeries || !activitySeries || !ma5Series || !ma10Series) {
     candlestickChart.remove();
     candlestickChart = null;
     candlestickSeries = null;
     activitySeries = null;
+    ma5Series = null;
+    ma10Series = null;
     return null;
   }
 
@@ -285,6 +315,29 @@ async function fetchCandlestickJSON(url, signal) {
   }
 }
 
+function buildOverlayData(items, values) {
+  const candles = Array.isArray(items) ? items : [];
+  const overlayValues = Array.isArray(values) ? values : [];
+  return overlayValues
+    .map((value, index) => {
+      const timestamp = candles[index]?.timestamp;
+      const numericValue = Number(value);
+      if (!timestamp || !Number.isFinite(numericValue)) return null;
+      return {
+        time: toChartTime(timestamp),
+        value: numericValue,
+      };
+    })
+    .filter(Boolean);
+}
+
+function setCandlestickOverlays(items, overlays) {
+  const ma5 = buildOverlayData(items, overlays?.ma5);
+  const ma10 = buildOverlayData(items, overlays?.ma10);
+  if (ma5Series) ma5Series.setData(ma5);
+  if (ma10Series) ma10Series.setData(ma10);
+}
+
 /**
  * 加载K线数据
  */
@@ -304,8 +357,10 @@ async function loadCandlestickData(days = 7, interval = "1h") {
     if (!data.items || data.items.length === 0) {
       if (candlestickSeries) candlestickSeries.setData([]);
       if (activitySeries) activitySeries.setData([]);
+      if (ma5Series) ma5Series.setData([]);
+      if (ma10Series) ma10Series.setData([]);
       if (typeof window.updateCandlestickChartContext === "function") {
-        window.updateCandlestickChartContext([], interval);
+        window.updateCandlestickChartContext([], interval, data.analysis);
       }
       return;
     }
@@ -316,6 +371,8 @@ async function loadCandlestickData(days = 7, interval = "1h") {
       high: item.high,
       low: item.low,
       close: item.close,
+      change_pct: item.change_pct,
+      amplitude_pct: item.amplitude_pct,
     }));
 
     const activityData = data.items.map((item) => ({
@@ -333,8 +390,9 @@ async function loadCandlestickData(days = 7, interval = "1h") {
     if (activitySeries) {
       activitySeries.setData(activityData);
     }
+    setCandlestickOverlays(data.items, data.overlays);
     if (typeof window.updateCandlestickChartContext === "function") {
-      window.updateCandlestickChartContext(data.items, interval);
+      window.updateCandlestickChartContext(data.items, interval, data.analysis);
     }
     if (candlestickChart) {
       applySupportResistancePriceLines();

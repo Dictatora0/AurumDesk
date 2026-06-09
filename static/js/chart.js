@@ -1598,7 +1598,17 @@ function summarizeBollingerRelation(price, upper, middle, lower) {
   return "价格大体围绕布林中轨震荡，市场当前更像在消化前一段波动。";
 }
 
-function buildLineChartContext(items, interval) {
+function buildLineChartContext(items, interval, backendAnalysis = null) {
+  if (backendAnalysis?.state || backendAnalysis?.detail) {
+    const signals = Array.isArray(backendAnalysis.signals) ? backendAnalysis.signals : [];
+    const confidence = backendAnalysis.confidence ? `可信度：${backendAnalysis.confidence}` : "可信度：待评估";
+    const signalText = signals.length ? `信号：${signals.join(" / ")}` : "信号：暂无强趋势信号";
+    return {
+      state: backendAnalysis.state || "折线分析完成",
+      detail: [backendAnalysis.detail, signalText, confidence].filter(Boolean).join(" "),
+    };
+  }
+
   const points = Array.isArray(items) ? items : [];
   if (!points.length) {
     return {
@@ -1825,7 +1835,17 @@ function describeCandlestickParticipation(item, items, activityLevel) {
   return "活跃度偏低，当前 K 线更像试探，后续最好等待更多跟随确认。";
 }
 
-function buildCandlestickChartContext(items, interval) {
+function buildCandlestickChartContext(items, interval, backendAnalysis = null) {
+  if (backendAnalysis?.state || backendAnalysis?.detail) {
+    const signals = Array.isArray(backendAnalysis.signals) ? backendAnalysis.signals : [];
+    const confidence = backendAnalysis.confidence ? `可信度：${backendAnalysis.confidence}` : "可信度：待评估";
+    const signalText = signals.length ? `信号：${signals.join(" / ")}` : "信号：暂无强触发信号";
+    return {
+      state: backendAnalysis.state || "K线分析完成",
+      detail: [backendAnalysis.detail, signalText, confidence].filter(Boolean).join(" "),
+    };
+  }
+
   const candles = Array.isArray(items) ? items : [];
   if (!candles.length) {
     return {
@@ -2111,8 +2131,8 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
         {
           label: "价格",
           data: prices,
-          borderColor: "#f7be56",
-          backgroundColor: "rgba(247, 190, 86, 0.18)",
+          borderColor: "#c47a11",
+          backgroundColor: "rgba(228, 154, 36, 0.16)",
           borderWidth: 2.2,
           pointRadius: 0,
           tension: 0.22,
@@ -2121,7 +2141,7 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
         {
           label: "MA30",
           data: ma30,
-          borderColor: "rgba(47, 214, 198, 0.88)",
+          borderColor: "rgba(30, 64, 175, 0.82)",
           borderWidth: 1.6,
           pointRadius: 0,
           tension: 0.22,
@@ -2130,7 +2150,7 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
         {
           label: "布林上轨",
           data: bbUpper,
-          borderColor: "rgba(247, 190, 86, 0.56)",
+          borderColor: "rgba(15, 159, 149, 0.48)",
           borderDash: [6, 6],
           borderWidth: 1,
           pointRadius: 0,
@@ -2140,7 +2160,7 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
         {
           label: "布林下轨",
           data: bbLower,
-          borderColor: "rgba(247, 190, 86, 0.56)",
+          borderColor: "rgba(15, 159, 149, 0.48)",
           borderDash: [6, 6],
           borderWidth: 1,
           pointRadius: 0,
@@ -2152,8 +2172,8 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
           type: "scatter",
           label: "信号",
           data: signalPoints,
-          borderColor: "#2fd6c6",
-          backgroundColor: "#2fd6c6",
+          borderColor: "#0f9f95",
+          backgroundColor: "#0f9f95",
           pointRadius: 4,
           order: 10,
         },
@@ -2170,7 +2190,7 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
       plugins: {
         legend: {
           labels: {
-            color: "#a7bbd5",
+            color: "#475569",
             boxWidth: 12,
           },
         },
@@ -2178,19 +2198,19 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
       scales: {
         x: {
           ticks: {
-            color: "#8fa6c2",
+            color: "#64748b",
             maxTicksLimit: 6,
           },
           grid: {
-            color: "rgba(84, 128, 172, 0.2)",
+            color: "rgba(30, 64, 175, 0.1)",
           },
         },
         y: {
           ticks: {
-            color: "#8fa6c2",
+            color: "#64748b",
           },
           grid: {
-            color: "rgba(84, 128, 172, 0.2)",
+            color: "rgba(30, 64, 175, 0.1)",
           },
         },
       },
@@ -2317,7 +2337,7 @@ async function loadDashboard() {
     await loadCustomAlerts(signal);
     await loadAlertDeliveries(signal);
     await loadEntryPlan(signal);
-    state.lineChartContext = buildLineChartContext(items, range.interval);
+    state.lineChartContext = buildLineChartContext(items, range.interval, history?.analysis);
     updateChartDiagnostics();
     const useTime = range.interval.includes("m") || range.interval.includes("h");
     const labels = items.map((item) =>
@@ -2331,8 +2351,18 @@ async function loadDashboard() {
     });
 
     if (prices.some((price) => price != null)) {
-      const ma30 = simpleMovingAverage(prices, 30);
-      const bands = bollingerBands(prices, 20, 2);
+      const ma30 = Array.isArray(history?.overlays?.ma30)
+        ? history.overlays.ma30
+        : simpleMovingAverage(prices, 30);
+      const fallbackBands = bollingerBands(prices, 20, 2);
+      const bands = {
+        upper: Array.isArray(history?.overlays?.bb_upper)
+          ? history.overlays.bb_upper
+          : fallbackBands.upper,
+        lower: Array.isArray(history?.overlays?.bb_lower)
+          ? history.overlays.bb_lower
+          : fallbackBands.lower,
+      };
       const signalPoints = (signals.items || [])
         .filter(
           (signalItem) =>
@@ -2447,8 +2477,8 @@ window.loadDashboard = loadDashboard;
 window.updatePrice = updatePrice;
 window.updateIndicators = updateIndicators;
 window.showSignalAlert = showSignalAlert;
-window.updateCandlestickChartContext = (items, interval) => {
-  state.candlestickChartContext = buildCandlestickChartContext(items, interval);
+window.updateCandlestickChartContext = (items, interval, backendAnalysis = null) => {
+  state.candlestickChartContext = buildCandlestickChartContext(items, interval, backendAnalysis);
   updateChartDiagnostics();
 };
 

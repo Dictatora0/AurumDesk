@@ -297,6 +297,49 @@ def test_price_history_downsample_interval(client):
     assert data["items"][2]["price_cny_per_gram"] == 484.0
 
 
+def test_price_history_returns_line_chart_analysis_and_overlays(client):
+    base = datetime.now().replace(minute=0, second=0, microsecond=0) - timedelta(hours=39)
+    points = [
+        (base + timedelta(hours=index), 600.0 + index * 0.8)
+        for index in range(40)
+    ]
+    seed_price_history(points)
+
+    response = client.get("/api/price/history?days=3&interval=1h")
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["items"]
+    assert "analysis" in data
+    assert data["analysis"]["sample_count"] == len(data["items"])
+    assert data["analysis"]["state"]
+    assert data["analysis"]["detail"]
+    assert data["analysis"]["confidence"] in {"low", "medium", "high"}
+    assert data["analysis"]["latest"]["range_position"] in {"low", "middle", "high", "unknown"}
+    assert isinstance(data["analysis"]["signals"], list)
+    assert "overlays" in data
+    assert "ma20" in data["overlays"]
+    assert "ma30" in data["overlays"]
+    assert "bb_upper" in data["overlays"]
+    assert "bb_lower" in data["overlays"]
+    assert "change_pct" in data["items"][-1]
+    assert "drawdown_pct" in data["items"][-1]
+    assert "range_position_pct" in data["items"][-1]
+
+
+def test_price_history_v1_route_returns_line_chart_analysis(client):
+    base = datetime.now().replace(minute=0, second=0, microsecond=0) - timedelta(hours=12)
+    seed_price_history([(base + timedelta(hours=index), 620.0 + index) for index in range(13)])
+
+    response = client.get("/api/v1/price/history?days=1&interval=1h")
+    data = response.json()
+
+    assert response.status_code == 200
+    assert data["items"]
+    assert data["analysis"]["sample_count"] == len(data["items"])
+    assert "ma20" in data["overlays"]
+
+
 def test_price_history_uses_normalized_interval_cache_key(client, monkeypatch):
     from app.api import price as price_api
 

@@ -8,6 +8,8 @@ from typing import Optional, List, Dict
 import pandas as pd
 from fastapi import APIRouter, Query
 
+from app.analyzers.candlestick import build_candlestick_analysis
+from app.analyzers.line_chart import build_line_chart_analysis
 from app.api.errors import error_response
 from app.cache import cache_manager, get_json_cache, set_json_cache, build_cache_key
 from app.database import get_db_session
@@ -248,7 +250,19 @@ def get_price_history(
             .first()
         )
         if not latest:
-            return {"items": []}
+            analysis_payload = build_line_chart_analysis([], interval=interval_str or interval)
+            return {
+                "items": [],
+                "meta": {
+                    "requested_points": 0,
+                    "returned_points": 0,
+                    "removed_points": 0,
+                    "regime_filtered": False,
+                    "regime_start_timestamp": None,
+                },
+                "overlays": analysis_payload["overlays"],
+                "analysis": analysis_payload["analysis"],
+            }
 
         cache_key = _history_cache_key(days, interval_str or interval, latest[0])
         cached_payload = history_local_cache.get(cache_key)
@@ -293,7 +307,13 @@ def get_price_history(
                 }
                 for item in items
             ]
-        response = {"items": output, "meta": meta}
+        analysis_payload = build_line_chart_analysis(output, interval=interval_str or interval)
+        response = {
+            "items": analysis_payload["items"],
+            "meta": meta,
+            "overlays": analysis_payload["overlays"],
+            "analysis": analysis_payload["analysis"],
+        }
         history_local_cache.set(cache_key, response, settings.cache_history_ttl)
         set_json_cache(cache_key, response, settings.cache_history_ttl)
         return response
@@ -331,7 +351,19 @@ def get_candlestick_data(
         )
 
         if not records:
-            return {"items": []}
+            analysis_payload = build_candlestick_analysis([], interval=interval)
+            return {
+                "items": [],
+                "meta": {
+                    "requested_points": 0,
+                    "returned_points": 0,
+                    "removed_points": 0,
+                    "regime_filtered": False,
+                    "regime_start_timestamp": None,
+                },
+                "overlays": analysis_payload["overlays"],
+                "analysis": analysis_payload["analysis"],
+            }
 
         # 转换为 DataFrame
         items = [
@@ -383,4 +415,10 @@ def get_candlestick_data(
                 "data_points": data_points,
             })
 
-        return {"items": candlesticks, "meta": meta}
+        analysis_payload = build_candlestick_analysis(candlesticks, interval=interval)
+        return {
+            "items": analysis_payload["items"],
+            "meta": meta,
+            "overlays": analysis_payload["overlays"],
+            "analysis": analysis_payload["analysis"],
+        }
