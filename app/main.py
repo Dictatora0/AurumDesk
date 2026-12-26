@@ -11,7 +11,7 @@ from app.api.websocket import manager as ws_manager
 from app.database import init_db
 from app.scheduler import start_scheduler, shutdown_scheduler
 from app.logging_config import setup_logging, get_logger
-from app.monitoring import metrics_collector, MetricsMiddleware, alert_manager
+from app.monitoring import metrics_collector, MetricsMiddleware
 from app.monitoring.health import build_health_payload
 from app.monitoring.runtime_state import runtime_state
 from app.cache import cache_manager, build_cache_key, warm_cache
@@ -50,13 +50,17 @@ async def evaluate_alerts():
     while True:
         try:
             runtime_state.mark_loop_iteration_started("alerts_loop")
-            alert_manager.evaluate_rules()
+            from app.local_store import connect
+            from app.monitoring.events import digest
+            import time
+            with connect(write=True) as db:
+                digest(db, int(time.time()))
             runtime_state.mark_loop_iteration_success("alerts_loop")
-            await asyncio.sleep(60)
+            await asyncio.sleep(15)
         except Exception as e:
             runtime_state.mark_loop_iteration_failure("alerts_loop", str(e))
             logger.error("Alert evaluation error: %s", e)
-            await asyncio.sleep(60)
+            await asyncio.sleep(15)
 
 
 
@@ -145,6 +149,45 @@ def create_app() -> FastAPI:
     if settings.prometheus_enabled:
         app.add_middleware(MetricsMiddleware)
 
+    from app.access import LocalAccess
+    from app.api.markets import router as markets_router
+    app.add_middleware(LocalAccess)
+    app.include_router(markets_router)
+    from app.api.ledger import router as ledger_router
+    from app.ledger.core import LedgerError
+    from fastapi.responses import JSONResponse
+    from app.api.plans import router as plans_router
+
+    app.include_router(ledger_router)
+    app.include_router(plans_router)
+    from app.api.funds import router as funds_router
+    app.include_router(funds_router)
+    from app.api.review import router as review_router
+    app.include_router(review_router)
+
+    @app.exception_handler(LedgerError)
+    async def ledger_error(request, exc):
+        return JSONResponse({"detail":str(exc)},status_code=exc.status,headers={"Cache-Control":"no-store"})
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return Response(content='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#163a31"/><path fill="#dfb751" d="M12 5h8l3 9H9zM6 16h8l2 10H3zm12 0h8l3 10H18z"/></svg>',media_type="image/svg+xml")
+
+    @app.get("/native/identity")
+    def identity():
+        return {"pid":os.getpid()}
+
+    @app.post("/native/wake")
+    async def resume():
+        from app.local_store import connect
+        from app.monitoring.recovery import cutover
+        from app.scheduler import state
+        with connect(write=True) as db:
+            cutover(db, int(datetime.now().timestamp()))
+        if state.scheduler and state.scheduler.running:
+            state.scheduler.modify_job("collect_job",next_run_time=datetime.now())
+        return {"ok":True}
+
     app.include_router(api_router)
     app.include_router(v1_router)
 
@@ -166,6 +209,21 @@ def create_app() -> FastAPI:
     if os.path.isdir(static_dir):
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+        @app.get("/review")
+        def review_page():
+            with open(os.path.join(static_dir,"review.html"),encoding="utf-8") as page:
+                return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
+
+        @app.get("/ledger")
+        def ledger_page():
+            with open(os.path.join(static_dir,"ledger.html"),encoding="utf-8") as page:
+                return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
+
+        @app.get("/monitor")
+        def monitor_page():
+            with open(os.path.join(static_dir,"monitor.html"),encoding="utf-8") as page:
+                return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
+
         @app.get("/")
         def index():
             return HTMLResponse(
@@ -179,13 +237,22 @@ def create_app() -> FastAPI:
     async def on_startup():
         logger.info("Starting GoldPrice application")
         runtime_state.mark_app_started()
+        if os.environ.get("GOLDPRICE_PARENT"):
+            async def watch_parent():
+                while True:
+                    await asyncio.sleep(5)
+                    if os.getppid() != int(os.environ["GOLDPRICE_PARENT"]):
+                        import signal
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        return
+            app.state.parent_task = asyncio.create_task(watch_parent())
         runtime_state.set_loop_enabled("alerts_loop", True)
         runtime_state.set_loop_enabled("metrics_loop", settings.prometheus_enabled)
         init_db()
         app.state.ws_manager = ws_manager
         app.state.cache_manager = cache_manager
         app.state.metrics_collector = metrics_collector
-        app.state.cache_warmup = prewarm_core_cache()
+        app.state.cache_warmup = prewarm_core_cache() if settings.redis_enabled else {}
         start_scheduler(app)
         # Start system metrics collection background task
         if settings.prometheus_enabled:
@@ -203,7 +270,11 @@ def create_app() -> FastAPI:
         await cancel_background_task(getattr(app.state, "metrics_task", None), "System metrics")
         runtime_state.mark_loop_running("alerts_loop", False)
         runtime_state.mark_loop_running("metrics_loop", False)
+        await cancel_background_task(getattr(app.state,"parent_task",None),"Parent watch")
         shutdown_scheduler()
+        if getattr(app.state, "owns_descriptor", False):
+            from app.instance import descriptor
+            descriptor().unlink(missing_ok=True)
         cache_manager.close()
         logger.info("Application shutdown complete")
 

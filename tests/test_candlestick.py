@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.access import TOKEN
 from app.database import init_db, get_session
 from app.models import PriceHistory
 from config import settings
@@ -15,7 +16,7 @@ def client():
     if os.path.exists(settings.database_path):
         os.remove(settings.database_path)
     init_db()
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization":"Bearer "+TOKEN}) as test_client:
         yield test_client
 
 

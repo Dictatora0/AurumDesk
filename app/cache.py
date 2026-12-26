@@ -35,6 +35,8 @@ def get_json_cache(key: str) -> Optional[object]:
 
 
 def set_json_cache(key: str, payload: object, ttl: int) -> bool:
+    if not cache_manager.enabled:
+        return False
     try:
         return cache_manager.set(key, json.dumps(payload, default=str), ttl)
     except Exception:

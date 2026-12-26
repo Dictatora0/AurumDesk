@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.database import engine, get_db_session, init_db
 from app.main import app
+from app.access import TOKEN
 from app.models import PriceHistory, NotificationDeliveryLog
 from config import settings
 
@@ -32,7 +33,7 @@ def _new_client():
     engine.dispose()
     if os.path.exists(settings.database_path):
         os.remove(settings.database_path)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization":"Bearer "+TOKEN}) as test_client:
         init_db()
         yield test_client
     engine.dispose()
@@ -47,7 +48,7 @@ def test_custom_alert_crud_and_filtering():
         created = response.json()["data"]
         assert created["name"] == "price-floor"
         assert created["rule_type"] == "price_below"
-        assert created["channels"] == ["system", "webhook"]
+        assert created["channels"] == ["system"]
 
         rule_id = created["id"]
 

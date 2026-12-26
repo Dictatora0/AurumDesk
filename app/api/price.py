@@ -1,17 +1,16 @@
-import json
 from datetime import datetime, timedelta
 import time
 import re
 from collections import OrderedDict
 from typing import Optional, List, Dict
 
-import pandas as pd
+from threading import Lock
 from fastapi import APIRouter, Query
 
 from app.analyzers.candlestick import build_candlestick_analysis
 from app.analyzers.line_chart import build_line_chart_analysis
 from app.api.errors import error_response
-from app.cache import cache_manager, get_json_cache, set_json_cache, build_cache_key
+from app.cache import cache_manager as cache_manager, get_json_cache, set_json_cache, build_cache_key
 from app.database import get_db_session
 from app.models import PriceHistory, PriceSource, SourceDiagnostic
 from app.price_regime import build_regime_meta, filter_current_regime
@@ -28,29 +27,45 @@ from config import settings
 router = APIRouter(prefix="/api/price", tags=["price"])
 
 class HistoryLocalCache:
-    def __init__(self, max_items: int = 256):
+    """Bound total chart points, even when a new timestamp produces a new key."""
+
+    def __init__(self, max_items: int = 24, max_points: int = 16000):
         self.max_items = max_items
+        self.max_points = max_points
         self._store: OrderedDict[str, tuple[float, Dict]] = OrderedDict()
+        self._lock = Lock()
 
     def get(self, cache_key: str) -> Optional[Dict]:
-        item = self._store.get(cache_key)
-        if not item:
-            return None
-        expires_at, payload = item
-        if expires_at <= time.time():
-            self._store.pop(cache_key, None)
-            return None
-        self._store.move_to_end(cache_key)
-        return payload
+        with self._lock:
+            item = self._store.get(cache_key)
+            if not item:
+                return None
+            expires_at, payload = item
+            if expires_at <= time.monotonic():
+                del self._store[cache_key]
+                return None
+            self._store.move_to_end(cache_key)
+            return payload
 
     def set(self, cache_key: str, payload: Dict, ttl: int) -> None:
-        self._store[cache_key] = (time.time() + ttl, payload)
-        self._store.move_to_end(cache_key)
-        while len(self._store) > self.max_items:
-            self._store.popitem(last=False)
+        with self._lock:
+            now = time.monotonic()
+            self._store.pop(cache_key, None)
+            for key, (expiry, _) in list(self._store.items()):
+                if expiry <= now:
+                    del self._store[key]
+            count = len(payload.get("items", ()))
+            if ttl <= 0 or count > self.max_points:
+                return
+            self._store[cache_key] = (now + ttl, payload)
+            points = sum(len(v.get("items", ())) for _, v in self._store.values())
+            while len(self._store) > self.max_items or points > self.max_points:
+                _, (_, expired) = self._store.popitem(last=False)
+                points -= len(expired.get("items", ()))
 
     def clear(self) -> None:
-        self._store.clear()
+        with self._lock:
+            self._store.clear()
 
 
 history_local_cache = HistoryLocalCache()
@@ -73,6 +88,8 @@ def parse_interval(interval: Optional[str]) -> Optional[str]:
 def downsample_history(items: List[Dict], interval: Optional[str]) -> List[Dict]:
     if not interval:
         return items
+    import pandas as pd
+
     df = pd.DataFrame(items)
     if df.empty:
         return []
@@ -113,10 +130,20 @@ def get_current_price():
             .order_by(PriceHistory.timestamp.desc())
             .first()
         )
+        from app.local_store import connect
+        from app.market import snapshot, DOM
+        with connect() as db:
+            domestic = snapshot(db)["items"][DOM]
+        status = domestic["state"]
         if not latest:
-            return error_response(404, "PRICE_NOT_FOUND", "No price data", "No price data")
-        timestamp, price_cny_per_gram, source_count = latest
+            if domestic.get("price") is None:
+                return error_response(404,"PRICE_NOT_FOUND","No price data","No price data")
+            timestamp = datetime.fromtimestamp(domestic["ts"])
+            price_cny_per_gram, source_count = domestic["price"], 1
+        else:
+            timestamp, price_cny_per_gram, source_count = latest
         return {
+            "symbol": DOM, "state":status,
             "timestamp": timestamp.isoformat(),
             "price_cny_per_gram": price_cny_per_gram,
             "source_count": source_count,
@@ -141,7 +168,15 @@ def get_latest_price_sources():
             .first()
         )
         if not latest:
-            return error_response(404, "PRICE_NOT_FOUND", "No price data", "No price data")
+            from app.local_store import connect
+            from app.market import snapshot, DOM
+            with connect() as db:
+                ref = snapshot(db)["items"][DOM]
+            if "ts" not in ref:
+                return error_response(404, "PRICE_NOT_FOUND", "No price data", "No price data")
+            return {"timestamp":datetime.fromtimestamp(ref["ts"]).isoformat(),
+                    "price_cny_per_gram":ref["price"], "source_count":0,"quality":summarize_source_quality([]),
+                    "sources":[],"primary_source":None,"aggregation":{},"state":ref["state"],"last_source":ref["source"]}
 
         history_id, timestamp, price_cny_per_gram, source_count = latest
         source_rows = (
@@ -150,7 +185,7 @@ def get_latest_price_sources():
                 PriceSource.price_cny_per_gram,
                 PriceSource.is_valid,
             )
-            .filter(PriceSource.price_history_id == history_id)
+            .filter(PriceSource.price_history_id == history_id, PriceSource.source_name != "comparison_only")
             .order_by(PriceSource.is_valid.desc(), PriceSource.source_name.asc())
             .all()
         )
@@ -239,6 +274,13 @@ def get_price_history(
     days: int = Query(30, ge=1, le=3650),
     interval: Optional[str] = Query(None, description="e.g. 1h, 30m, 1d"),
 ):
+    if interval == "1d":
+        from app.official import series
+        bars = series(days)
+        if bars:
+            items = [{"timestamp":bar["day"]+"T00:00:00","price_cny_per_gram":bar["close"]} for bar in bars]
+            payload = build_line_chart_analysis(items,interval="1D")
+            return {**payload,"items":items,"meta":{"source":"SGE","returned_points":len(items)}}
     interval_str = parse_interval(interval)
     if interval and interval_str is None:
         return error_response(400, "INVALID_INTERVAL", "Invalid interval", "Invalid interval")
@@ -339,6 +381,13 @@ def get_candlestick_data(
             "Invalid interval. Use: 1h, 4h, 1d",
         )
 
+    if interval == "1d":
+        from app.official import series
+        bars = series(days)
+        if bars:
+            items = [{**row,"timestamp":row["day"]+"T00:00:00","data_points":1,"activity":row["volume"]} for row in bars]
+            payload = build_candlestick_analysis(items,interval=interval)
+            return {**payload,"meta":{"source":"SGE","returned_points":len(items)}}
     interval_str = valid_intervals[interval]
 
     with get_db_session(read_only=True) as session:
@@ -382,6 +431,8 @@ def get_candlestick_data(
             items,
             price_getter=lambda item: item["price"],
         )
+
+        import pandas as pd
 
         df = pd.DataFrame(items)
         df["timestamp"] = pd.to_datetime(df["timestamp"])

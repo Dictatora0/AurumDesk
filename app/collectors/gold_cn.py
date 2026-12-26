@@ -13,6 +13,7 @@ class GoldCNCollector(BaseCollector):
         super().__init__(timeout)
         self.url = "https://en.sgenow.cn/h5_data_DelayedQuotes"
         self.symbol = settings.sge_symbol
+        self.source_name = "gold_cn"
 
     @staticmethod
     def extract_price(html: str, symbol: str) -> Optional[float]:
@@ -34,7 +35,7 @@ class GoldCNCollector(BaseCollector):
             cols = [td.get_text(strip=True) for td in row.find_all("td")]
             if not cols:
                 continue
-            if symbol not in cols[0] and all(symbol not in col for col in cols):
+            if symbol != cols[0]:
                 continue
             if len(cols) <= price_index:
                 continue

@@ -9,7 +9,7 @@ Base = declarative_base()
 
 
 class PriceHistory(Base):
-    __tablename__ = "price_history"
+    __tablename__ = "domestic_price_history"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     timestamp = Column(DateTime, nullable=False, index=True)
@@ -20,15 +20,15 @@ class PriceHistory(Base):
     sources = relationship("PriceSource", back_populates="price_history")
 
     __table_args__ = (
-        Index('idx_timestamp_price', 'timestamp', 'price_cny_per_gram'),
+        Index('v1_idx_timestamp_price', 'timestamp', 'price_cny_per_gram'),
     )
 
 
 class PriceSource(Base):
-    __tablename__ = "price_sources"
+    __tablename__ = "domestic_price_sources"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    price_history_id = Column(Integer, ForeignKey("price_history.id"), nullable=False)
+    price_history_id = Column(Integer, ForeignKey("domestic_price_history.id"), nullable=False)
     source_name = Column(String(50), nullable=False)
     price_cny_per_gram = Column(Float, nullable=False)
     is_valid = Column(Boolean, default=True)
@@ -37,12 +37,12 @@ class PriceSource(Base):
     price_history = relationship("PriceHistory", back_populates="sources")
 
     __table_args__ = (
-        Index('idx_price_history_source', 'price_history_id', 'source_name'),
+        Index('v1_idx_price_history_source', 'price_history_id', 'source_name'),
     )
 
 
 class SourceDiagnostic(Base):
-    __tablename__ = "source_diagnostics"
+    __tablename__ = "domestic_source_diagnostics"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     timestamp = Column(DateTime, nullable=False, index=True)
@@ -55,12 +55,12 @@ class SourceDiagnostic(Base):
     created_at = Column(DateTime, default=datetime.now, nullable=False)
 
     __table_args__ = (
-        Index("idx_source_diagnostic_status_time", "status", "timestamp"),
+        Index("v1_idx_source_diagnostic_status_time", "status", "timestamp"),
     )
 
 
 class AnalysisSignal(Base):
-    __tablename__ = "analysis_signals"
+    __tablename__ = "domestic_analysis_signals"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     timestamp = Column(DateTime, nullable=False)
@@ -71,12 +71,12 @@ class AnalysisSignal(Base):
     created_at = Column(DateTime, default=datetime.now)
 
     __table_args__ = (
-        Index('idx_notified_timestamp', 'notified', 'timestamp'),
+        Index('v1_idx_notified_timestamp', 'notified', 'timestamp'),
     )
 
 
 class AdviceSnapshot(Base):
-    __tablename__ = "advice_snapshots"
+    __tablename__ = "domestic_advice_snapshots"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     snapshot_timestamp = Column(DateTime, nullable=False, unique=True, index=True)
@@ -91,7 +91,7 @@ class AdviceSnapshot(Base):
     created_at = Column(DateTime, default=datetime.now)
 
     __table_args__ = (
-        Index('idx_advice_snapshot_timestamp', 'snapshot_timestamp'),
+        Index('v1_idx_advice_snapshot_timestamp', 'snapshot_timestamp'),
     )
 
 

@@ -70,13 +70,13 @@ def main():
         print(result)
         return
 
-    from app.main import create_app
-    from app.port_manager import PortManager
-
-    app = create_app()
-    manager = PortManager(project_root=os.path.dirname(__file__), host="127.0.0.1")
-    manager.start_server(app, port=settings.port, start=8001, end=8100)
+    from app.instance import ownership, serve
+    with ownership() as primary:
+        if primary:
+            serve()
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

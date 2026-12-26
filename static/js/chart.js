@@ -505,7 +505,7 @@ function updateSignalPerformance(performance) {
 
   const primaryHorizon = resolveHorizonStat(performance, 7) || resolveHorizonStat(performance, 3);
   const horizonDays = primaryHorizon?.horizon_days ?? 7;
-  primaryWindowEl.textContent = `${horizonDays}天窗口`;
+  primaryWindowEl.textContent = `${horizonDays} 个自然日`;
   avgReturnEl.textContent = formatPctCompact(primaryHorizon?.avg_return_pct);
   winRateEl.textContent = formatPctCompact(primaryHorizon?.win_rate_pct);
   drawdownEl.textContent = formatPctCompact(primaryHorizon?.max_drawdown_pct);
@@ -1039,6 +1039,16 @@ function renderEntryPlan(planData) {
   const triggerListEl = getEl("entry-trigger-list");
   if (!summaryEl || !listEl || !triggerStatusEl || !triggerListEl) return;
 
+  const review = getEl("review-plan");
+  const ready = Boolean(planData?.current_price && planData?.plan?.length);
+  review.textContent = ready ? "带入账本核对并保存 ↗" : "在个人账本新建计划 ↗";
+  review.onclick = () => {
+    sessionStorage.removeItem("goldprice-trial");
+    if (ready) sessionStorage.setItem("goldprice-trial", JSON.stringify({
+      reference: planData.current_price, step: planData.step_pct,
+      rows: planData.plan.map(b => ({target:b.buy_price, budget:b.budget_cny ?? null}))
+    }));
+  };
   if (!planData) {
     summaryEl.textContent = "等待生成入场计划";
     triggerStatusEl.textContent = "等待条件触发判断";
@@ -2110,7 +2120,47 @@ function buildSupportResistanceDatasets(length, levelLines) {
   });
 }
 
-function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelLines = []) {
+// A marker belongs only to its own Beijing-time chart bucket. Do not extend the
+// category axis with missing dates or assign trades to a nearby trading day.
+function chartMarkers(items, labels, interval, signals, portfolio) {
+  const minutes = parseInt(interval, 10) * (interval.endsWith("h") ? 60 : interval.endsWith("d") ? 1440 : 1);
+  const bucket = stamp => {
+    const raw = String(stamp).replace(" ", "T");
+    const t = Date.parse(/Z$|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + "+08:00");
+    return Math.floor((t + 28800000) / (minutes * 60000));
+  };
+  const indices = new Map(items.map((row, index) => [bucket(row.timestamp), index]));
+  function points(rows, label, color, pointStyle, rotation=0) {
+    const data = [];
+    for (const r of rows) {
+      const x = indices.get(bucket(r.at));
+      if (x !== undefined && Number(r.price) > 0) data.push({ x: labels[x], y: Number(r.price), at: r.at, id: r.id });
+    }
+    return { type: "scatter", label, data, borderColor: color, backgroundColor: color, pointStyle,
+      pointRotation: rotation, pointRadius: pointStyle === "circle" ? 4 : 6, pointHoverRadius: 7, order: 0 };
+  }
+  const validSignals = signals
+    .filter(signalItem => signalItem?.timestamp && Number.isFinite(signalItem.price_cny_per_gram))
+    .map(r => ({ at: r.timestamp, price: r.price_cny_per_gram }));
+  const datasets = [points(validSignals, "策略信号", "#0f9f95", "circle")];
+  if (!portfolio) return datasets;
+  datasets.push(points(portfolio.trades.filter(r => r.side === "buy"), "实际买入", "#d05339", "triangle"),
+    points(portfolio.trades.filter(r => r.side === "sell"), "实际卖出", "#2267ae", "triangle", 180));
+  function line(label, value, color, dash) {
+    datasets.push({ label, data: Array(items.length).fill(Number(value)), borderColor: color,
+      borderDash: dash, borderWidth: 1.6, pointRadius: 0, order: 4 });
+  }
+  if (portfolio.average != null) {
+    line("持仓均价 " + formatPrice(portfolio.average), portfolio.average, "#8662ba", [10, 4]);
+  }
+  for (const t of portfolio.targets) {
+    line("批次目标 · " + t.name + " 第" + t.ordinal + "批 " + t.target,
+      t.target, "#a57119", [3, 5]);
+  }
+  return datasets;
+}
+
+function buildChart(labels, prices, ma30, bbUpper, bbLower, markers, levelLines = []) {
   const canvas = getEl("priceChart");
   if (!canvas || typeof Chart === "undefined") {
     return;
@@ -2168,15 +2218,7 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
           order: 3,
         },
         ...srDatasets,
-        {
-          type: "scatter",
-          label: "信号",
-          data: signalPoints,
-          borderColor: "#0f9f95",
-          backgroundColor: "#0f9f95",
-          pointRadius: 4,
-          order: 10,
-        },
+        ...markers,
       ],
     },
     options: {
@@ -2184,7 +2226,7 @@ function buildChart(labels, prices, ma30, bbUpper, bbLower, signalPoints, levelL
       responsive: true,
       maintainAspectRatio: false,
       interaction: {
-        mode: "index",
+        mode: "nearest",
         intersect: false,
       },
       plugins: {
@@ -2275,8 +2317,9 @@ async function loadDashboard() {
       multiTimeframe,
       forecast,
       weeklyReport,
+      portfolio,
     ] = await Promise.all([
-      fetchJSON("/api/price/current", signal),
+      fetchJSON("/api/price/current", signal).catch(() => null),
       fetchJSON("/api/price/sources/latest", signal).catch(() => null),
       fetchJSON("/api/price/diagnostics/latest", signal).catch(() => null),
       fetchJSON(`/api/price/history?days=${range.days}&interval=${range.interval}`, signal),
@@ -2304,13 +2347,15 @@ async function loadDashboard() {
         () => null
       ),
       fetchJSON("/api/analysis/weekly-report?days=7", signal).catch(() => null),
+      fetchJSON("/api/v2/plans/markers", signal).catch(() => null),
     ]);
 
     if (requestId !== state.activeRequestId) {
       return;
     }
 
-    updateStatus("在线", "online");
+    const live = current?.state === "live";
+    updateStatus(live ? "行情更新中" : "国内行情暂停 · 仅供回顾", live ? "online" : "pending");
 
     const latestPrice = Number(current?.price_cny_per_gram);
     updatePrice({
@@ -2363,26 +2408,23 @@ async function loadDashboard() {
           ? history.overlays.bb_lower
           : fallbackBands.lower,
       };
-      const signalPoints = (signals.items || [])
-        .filter(
-          (signalItem) =>
-            signalItem?.timestamp && Number.isFinite(signalItem.price_cny_per_gram)
-        )
-        .map((signalItem) => ({
-          x: useTime
-            ? new Date(signalItem.timestamp).toLocaleString()
-            : new Date(signalItem.timestamp).toLocaleDateString(),
-          y: signalItem.price_cny_per_gram,
-        }));
+      const markers = chartMarkers(items, labels, range.interval, signals.items || [], portfolio);
+      getEl("personal-chart-note").textContent = portfolio
+        ? "仅在有对应行情的时间段标记实际买卖，成交价不含手续费。持仓均价和未完成批次的目标线均为当前值。"
+        : "本次未读到账本，图中仅显示行情和策略信号。";
       buildChart(
         labels,
         prices,
         ma30,
         bands.upper,
         bands.lower,
-        signalPoints,
+        markers,
         state.supportResistanceLines
       );
+    } else {
+      if (state.chart) state.chart.destroy();
+      state.chart = null;
+      getEl("personal-chart-note").textContent = "这段时间暂无有效国内分时行情。选择「1年」或「全部」可查看官方日线和对应交易。";
     }
 
     const change = calculate24hChange(items, latestPrice);

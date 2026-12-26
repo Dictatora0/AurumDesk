@@ -19,6 +19,16 @@ htmlcov/
 venv/
 env/
 
+# Local configuration and native runtime state
+.env
+.env.*
+!.env.example
+monitor.instance
+monitor.lock
+*.db-journal
+*.db-wal
+*.db-shm
+
 # Runtime logs and pid files
 logs/*.log
 logs/*.out
@@ -28,6 +38,7 @@ logs/*.json
 
 # Runtime databases and backups
 data/*.db
+monitor.db
 data/backups/
 
 # Misc temporary artifacts

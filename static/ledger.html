@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>个人账本 · GoldPrice</title>
+<link rel="stylesheet" href="/static/css/ledger.css">
+<script src="/static/js/funds.js" defer></script>
+<script src="/static/js/plans.js" defer></script>
+<script src="/static/js/ledger.js" defer></script>
+</head>
+<body>
+<header><div class="wrap line">
+  <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>GoldPrice</strong>
+  <nav><a href="/ledger" aria-current="page">个人账本</a><a href="#funds">基金</a><a href="/monitor">行情监控</a><a href="/monitor#rules">提醒设置</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <small id="connection">正在读取本机账本</small>
+</div></header>
+<main class="wrap">
+  <div class="title line between"><h1>我的黄金</h1>
+    <div class="line actions"><button id="open-import">导入交易</button><button id="create" class="primary">＋ 记一笔</button></div>
+  </div>
+  <p id="feedback" role="status" hidden></p>
+  <section class="summary">
+    <div class="overview line between"><div>
+      <div class="eyebrow">参考总市值 <span>人民币</span></div>
+      <strong id="value">—</strong>
+      <p id="coverage"></p>
+    </div>
+    <svg id="bullion" viewBox="0 0 280 130" aria-hidden="true">
+      <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><path d="M1 0V6" stroke="#d4ad5d" opacity=".5"/></pattern>
+      <g id="ingot" stroke="#d6b879" stroke-linejoin="round" stroke-width="1.25">
+        <path fill="#274a41" d="m0 55 10-27L87 0l36 10 10 27-79 32Z"/>
+        <path fill="#b99a5d" fill-opacity=".27" d="M10 28 87 0l36 10-77 29Z"/>
+        <path fill="url(#hatch)" d="m46 39 77-29 10 27-79 32Z"/>
+        <path fill="none" d="m0 55 54 14-8-30-36-11"/>
+      </g></defs>
+      <g opacity=".94"><use href="#ingot" x="22" y="38"/><use href="#ingot" x="87" y="55"/><use href="#ingot" x="57" y="7"/></g>
+    </svg></div>
+    <div class="figures">
+      <div>剩余成本<strong id="cost">—</strong><small id="cost-note"></small></div>
+      <div>浮动盈亏<strong id="unrealized">—</strong><small id="float-note"></small></div>
+      <div>已实现盈亏<strong id="realized">—</strong><small id="closed-note"></small></div>
+      <div>预计变现净额<strong id="liquidation">—</strong><small id="cash-note"></small></div>
+    </div>
+  </section>
+  <div class="line between quote-strip"><p id="benchmark">等待读取 Au99.99</p><button class="link" id="refresh">刷新估值 ↻</button></div>
+  <section class="panel" id="plan-panel">
+    <div class="line between">
+      <div class="line"><h2>分批买入</h2><select id="plan-selector" aria-label="查看计划" hidden></select></div>
+      <button id="new-plan" class="primary" disabled>＋ 新建计划</button>
+    </div>
+    <div id="plans"></div>
+  </section>
+  <section class="panel">
+    <div class="line between"><h2>资产明细</h2><button class="link" id="opening">登记期初</button></div>
+    <div id="legacy" hidden><span id="legacy-text"></span> <button id="adopt">核对并带入期初</button></div>
+    <div id="empty" hidden>
+      <h3>从已有持仓开始</h3>
+      <p>只知道当前数量时，可以先登记期初。成本留空后，相关盈亏会标为未知。</p>
+      <div class="line"><button id="start-opening" class="primary">登记期初持仓</button><button id="first-import">导入历史交易</button></div>
+    </div>
+    <div id="holdings"></div>
+    <p id="calc-note">同类投资金按克合并，首饰按件记录，基金按代码和份额类别分开。两种估值共用同一份成本。</p>
+  </section>
+  <section class="panel" id="funds">
+    <div class="line between">
+      <h2>黄金 ETF 与联接基金</h2>
+      <div class="line fund-filters" role="group" aria-label="基金筛选">
+        <button data-kind="" aria-pressed="true">全部</button>
+        <button data-kind="etf" aria-pressed="false">场内 ETF</button>
+        <button data-kind="fund" aria-pressed="false">联接基金</button>
+      </div>
+    </div>
+    <p class="fund-caption">场内看成交价，联接看已公布的单位净值。每份以人民币计价。</p>
+    <div id="pending-orders"></div>
+    <div id="fund-prices"></div>
+    <div id="fund-rules"></div>
+    <details id="fund-log"><summary id="order-count">申购记录</summary><div id="order-log"></div></details>
+  </section>
+  <section class="panel history">
+    <div class="line between"><h2>交易流水</h2>
+      <div class="line filters"><select id="filter" aria-label="筛选资产"><option value="">全部资产</option></select>
+      <select id="direction" aria-label="筛选方向"><option value="">全部方向</option><option value="opening">期初</option><option value="buy">买入</option><option value="sell">卖出</option></select></div>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>时间 · 北京时间</th><th>资产 / 渠道</th><th>方向</th><th>数量</th><th>实付 / 实收</th><th>手续费</th><th>已实现盈亏</th><th>操作</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <div id="no-rows" hidden>暂无交易记录</div>
+    <div class="line between pager"><p id="count"></p><div><button id="prev">上一页</button> <button id="next">下一页</button></div></div>
+    <details><summary id="audit-label">更正与撤销记录</summary><div id="audit"></div></details>
+    <details><summary id="batch-label">历史导入记录</summary><div id="batches"></div></details>
+  </section>
+</main>
+<dialog id="fund-detail">
+  <div class="line between"><h2 id="fund-name"></h2><button type="button" class="close">关闭</button></div>
+  <p id="fund-origin"></p><dl id="fund-facts"></dl><div id="nav-history"></div>
+  <div class="footer"><button id="toggle-watch" type="button"></button></div>
+  <p class="error" role="alert"></p>
+</dialog>
+<dialog id="fund-rule-modal"><form id="fund-rule">
+  <div class="line between"><h2>设置基金提醒</h2><button type="button" class="close">关闭</button></div>
+  <p id="rule-asset"></p>
+  <div class="fields">
+    <label>提醒条件<select name="direction"><option value="below">不高于 ≤</option><option value="above">不低于 ≥</option></select></label>
+    <label>目标（元/份）<input name="threshold" inputmode="decimal" required></label>
+  </div>
+  <p id="fund-rule-tip"></p>
+  <p role="alert" class="error"></p>
+  <div class="footer"><button type="button" class="close">取消</button><button type="submit" class="primary">保存提醒</button></div>
+</form></dialog>
+<dialog id="subscription-modal"><form id="subscription">
+  <div class="line between"><h2>登记待确认申购</h2><button type="button" class="close">关闭</button></div>
+  <p id="sub-asset"></p>
+  <div class="fields">
+    <label class="wide">申购时间 · 北京时间<input name="at" type="datetime-local" step="1" required></label>
+    <label>申购金额（元）<input name="amount" inputmode="decimal" required></label>
+    <label>渠道<input name="channel" maxlength="80" placeholder="如银行" required></label>
+    <label class="wide">预选批次<select name="batch_id"></select></label>
+  </div>
+  <p>只记录已提交的申请。份额确认前不增加持仓、不扣减预算。这里的操作不会提交到交易平台。</p>
+  <p role="alert" class="error"></p>
+  <div class="footer"><button type="button" class="close">取消</button><button type="submit" class="primary">登记申请</button></div>
+</form></dialog>
+<dialog id="receipt-modal"><form id="receipt">
+  <div class="line between"><h2>确认申购份额</h2><button type="button" class="close">关闭</button></div>
+  <p id="receipt-asset"></p>
+  <div class="fields">
+    <label class="wide">确认时间 · 北京时间<input name="at" type="datetime-local" step="1" required></label>
+    <label>实际份额（份）<input name="quantity" inputmode="decimal" required></label>
+    <label>实付总额（元，含手续费）<input name="amount" inputmode="decimal" required></label>
+    <label>已含手续费（元）<input name="fee" inputmode="decimal" placeholder="免手续费填 0" required></label>
+    <label>成交编号（选填）<input name="external_id" maxlength="80"></label>
+  </div>
+  <label class="choice" id="receipt-choice"><input name="link" type="checkbox" checked><span id="receipt-link"></span></label>
+  <p>根据平台确认单填写。保存后新增一笔买入，手续费不重复计入。若已导入该成交，请勿再次登记。</p>
+  <p role="alert" class="error"></p>
+  <div class="footer"><button type="button" class="close">取消</button><button type="submit" class="primary">确认入账</button></div>
+</form></dialog>
+<dialog id="plan-modal"><form id="plan-editor">
+  <div class="line between"><h2>新建分批计划</h2><button type="button" class="close" aria-label="关闭">×</button></div>
+  <p id="plan-hint"></p>
+  <div class="fields">
+    <label class="wide">监控标的<select id="plan-asset"></select></label>
+    <label>计划名称<input id="plan-name" maxlength="40" required></label>
+    <label><span id="plan-price-label">初始参考价（元/克）</span><input id="plan-reference" inputmode="decimal" required></label>
+    <label>总预算（元，可留空）<input id="plan-budget" inputmode="decimal" placeholder="留空时手动完成"></label>
+    <div class="plan-split">
+      <label>批数<input type="number" id="plan-count" min="1" max="10" value="3"></label>
+      <label>逐批降幅（%）<input id="plan-step" inputmode="decimal" value="2"></label>
+    </div>
+  </div>
+  <div class="line between"><p>按参考价生成后，可逐批调整目标和预算。</p><button id="generate-plan" type="button">重新试算</button></div>
+  <div class="draft-row draft-header"><span>批次</span><span id="plan-target-label">目标（元/克）</span><span>含费预算（元）</span></div>
+  <div id="plan-draft"></div>
+  <div id="trial-summary"></div>
+  <p>按下方各批明细保存。未填预算的批次需手动完成。仅作到价提醒，不会自动下单。</p>
+  <p class="error" role="alert"></p>
+  <div class="footer"><button type="button" class="close">取消</button><button type="submit" class="primary">保存计划</button></div>
+</form></dialog>
+<dialog id="link-modal"><form id="link-form">
+  <div class="line between"><h2 id="link-name">关联流水</h2><button class="close" type="button" aria-label="关闭">×</button></div>
+  <p id="link-info"></p><div id="linked-trades"></div>
+  <label id="choose-trade">可关联的同类买入<select id="available-trades" required></select></label>
+  <p id="no-trade"></p>
+  <p class="error" role="alert"></p>
+  <div class="footer"><button class="close" type="button">关闭</button><button type="submit" class="primary">确认关联</button></div>
+</form></dialog>
+<dialog id="trade-modal"><form id="trade">
+  <div class="line between"><h2 id="trade-title">记一笔</h2><button type="button" class="close" aria-label="关闭">×</button></div>
+  <div class="fields">
+    <label>方向<select name="side"><option value="buy">买入</option><option value="sell">卖出</option><option value="opening">期初</option></select></label>
+    <label>资产类别<select name="kind"><option value="gold">投资金</option><option value="jewelry">黄金首饰</option><option value="etf">黄金 ETF</option><option value="fund">联接基金</option></select></label>
+    <label class="wide"><span id="time-label">成交时间 · 北京时间</span><input type="datetime-local" name="at" required step="1"></label>
+    <label data-for="fund">基金代码<input name="code" inputmode="numeric" maxlength="6" placeholder="六位代码"></label>
+    <label data-for="share">份额类别<input name="share" placeholder="如 A、C" maxlength="8"></label>
+    <label data-for="item" class="wide">首饰编号或唯一名称<input name="item" maxlength="48" placeholder="如 手链 01"></label>
+    <label data-for="physical">毛重（克）<input name="weight" inputmode="decimal"></label>
+    <label data-for="physical">纯度（%）<input name="purity" inputmode="decimal" placeholder="如 99.9"></label>
+    <label><span id="qty-label">数量（克）</span><input name="quantity" inputmode="decimal" required></label>
+    <label data-for="physical">已含工费（元）<input name="craft" inputmode="decimal" value="0"></label>
+    <label data-for="deal">金额口径<select name="basis"><option value="gross">未含手续费</option><option value="net">已含手续费</option></select></label>
+    <label><span id="amount-label">成交金额（元）</span><input name="amount" inputmode="decimal" placeholder="人民币总额"></label>
+    <label data-for="price"><span id="price-label">或填单价</span><input name="unit_price" inputmode="decimal"></label>
+    <label data-for="deal">手续费（元）<input name="fee" inputmode="decimal" value="0"></label>
+    <label>渠道<input name="channel" list="channels" maxlength="80" placeholder="如 银行 / 金店"></label>
+    <datalist id="channels"><option>银行积存金</option><option>互联网黄金</option><option>投资金条</option><option>金店</option><option>证券账户</option></datalist>
+    <label>成交编号（选填）<input name="external_id" maxlength="80"></label>
+    <label class="wide" data-for="batch">关联批次（可选）<select id="trade-plan" name="batch_id"></select></label>
+    <label class="wide">备注（选填）<input name="note" maxlength="300"></label>
+  </div>
+  <p id="trade-tip"></p><div id="trade-sum"></div>
+  <p class="error" role="alert"></p><div class="footer"><button class="close" type="button">取消</button><button type="submit" class="primary">保存流水</button></div>
+</form></dialog>
+<dialog id="quote-modal"><form id="quote">
+  <div class="line between"><h2 id="quote-title">更新报价</h2><button type="button" class="close" aria-label="关闭">×</button></div>
+  <p id="quote-for"></p>
+  <div class="fields">
+    <label>报价单位<select name="mode"></select></label>
+    <label>价格（元）<input name="price" inputmode="decimal" required></label>
+    <label class="wide">报价时间 · 北京时间<input name="at" type="datetime-local" step="1" required></label>
+    <label class="wide">报价来源<input name="source" required maxlength="80"></label>
+    <label id="included-label">费用口径<select name="included"><option value="false">需另扣费用</option><option value="true">已扣费用</option></select></label>
+    <label id="deduct">整笔另扣费用（元）<input name="fee" inputmode="decimal" value="0"></label>
+  </div>
+  <p id="quote-tip"></p>
+  <p class="error" role="alert"></p><div class="footer"><button id="revoke" type="button">清除报价</button><button type="button" class="close">取消</button><button type="submit" class="primary">保存报价</button></div>
+</form></dialog>
+<dialog id="import-modal"><form id="import">
+  <div class="line between"><h2>导入历史交易</h2><button class="close" type="button" aria-label="关闭">×</button></div>
+  <p>下载空白模板，保留表头。资产类别填投资金、首饰、黄金 ETF 或联接基金，方向填期初、买入或卖出。单位填克、件或份。按成交金额导入需注明未含手续费或已含费，免手续费填 0。仅支持人民币，基金代码请保留前导零。</p>
+  <div class="line templates"><a href="/api/v2/imports/template.xlsx" download>下载 Excel 模板 ↓</a><a href="/api/v2/imports/template.csv" download>下载 CSV 模板 ↓</a></div>
+  <input id="file" type="file" accept=".xlsx,.csv" required aria-label="选择文件">
+  <label class="choice"><input type="checkbox" id="replace">按各资产期初截止时间核对，匹配后用完整历史替换期初</label>
+  <details id="mapping" hidden><summary>调整列映射</summary><div class="fields" id="column-map"></div></details>
+  <button type="button" id="preview">预览并核对</button>
+  <p class="error" role="alert"></p><div id="result"></div>
+  <div class="footer"><button type="button" class="close">取消</button><button class="primary" type="submit" id="confirm-import" disabled>确认导入</button></div>
+</form></dialog>
+<dialog id="detail"><div class="line between"><h2>流水详情</h2><button type="button" class="close">关闭</button></div><dl id="details"></dl></dialog>
+</body>
+</html>

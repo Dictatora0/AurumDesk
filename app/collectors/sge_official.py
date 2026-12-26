@@ -35,7 +35,7 @@ class SGEOfficialCollector(BaseCollector):
             cols = [td.get_text(strip=True) for td in row.find_all("td")]
             if not cols:
                 continue
-            if symbol not in cols[0]:
+            if symbol != cols[0]:
                 continue
             if len(cols) <= price_index:
                 continue

@@ -161,32 +161,7 @@ class PortManager:
         if not self.is_port_in_use(preferred):
             return preferred
 
-        info = self.get_process_using_port(preferred)
-        if info:
-            logger.info(
-                "Port %s is already in use by PID %s (%s).",
-                preferred,
-                info.pid,
-                info.name,
-            )
-            same_user = info.user is None or info.user == getpass.getuser()
-            if self.belongs_to_project(info.cmdline) and same_user:
-                logger.info("Stopping previous server instance...")
-                if self.stop_process(info.pid):
-                    if self.wait_for_port_release(preferred):
-                        logger.info(
-                            "Server restarted on http://%s:%s", self.host, preferred
-                        )
-                        return preferred
-            else:
-                logger.info(
-                    "Port %s is used by another application (PID %s).",
-                    preferred,
-                    info.pid,
-                )
-        else:
-            logger.info("Port %s is in use by an unknown process.", preferred)
-
+        # Ownership is established by the data-directory lock, never a PID guess.
         candidate = self.find_available_port(start, end)
         if candidate is None:
             raise RuntimeError("No available ports found in fallback range")

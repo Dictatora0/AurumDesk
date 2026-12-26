@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from statistics import mean
 from typing import Any, Optional
 
-import numpy as np
 
 from app.analyzers.advisor import MarketAdvisor
 from app.analyzers.performance import calculate_support_resistance
@@ -32,6 +32,8 @@ def _round_optional(value: Optional[float], digits: int = 3) -> Optional[float]:
 def _std(values: list[float]) -> Optional[float]:
     if len(values) < 2:
         return None
+    import numpy as np
+
     arr = np.array(values, dtype=float)
     return float(arr.std(ddof=1))
 
@@ -47,12 +49,9 @@ def _forecast_confidence(sample_count: int, *, basis_interval: str) -> dict[str,
     elif sample_count < 90:
         level = "low"
         reason = "日线样本不足90条，概率和区间可信度偏低。"
-    elif sample_count < 180:
-        level = "medium"
-        reason = "日线样本达到中等规模，可用于短期情景参考。"
     else:
-        level = "high"
-        reason = "日线样本较充足，预测区间相对稳定。"
+        level = "low"
+        reason = "此情景未做独立预测验证，样本量不能证明准确率。滚动验证见周报与复盘。"
     return {
         "level": level,
         "sample_count": sample_count,
@@ -191,7 +190,7 @@ def _build_conditional_triggers(
 def _load_prices(
     *,
     lookback_days: int,
-    limit: int = 5000,
+    limit: Optional[int] = None,
     interval: str = "raw",
 ) -> list[tuple[datetime, float]]:
     series = load_price_series(
@@ -209,6 +208,10 @@ def calculate_multi_timeframe(
     lookback_days: int = 180,
 ) -> dict[str, Any]:
     prices = _load_prices(lookback_days=lookback_days, interval="raw")
+    if len(prices)<2 or (prices[-1][0]-prices[0][0]).days<max(windows,default=0):
+        daily = _load_prices(lookback_days=lookback_days, interval="1d")
+        if daily and (not prices or daily[0][0]<prices[0][0]):
+            prices = daily
     if len(prices) < 2:
         return {
             "lookback_days": lookback_days,
@@ -363,6 +366,8 @@ def calculate_price_forecast(
             "generated_at": datetime.now().isoformat(),
         }
 
+    import numpy as np
+
     mu = float(np.mean(log_returns))
     sigma = float(np.std(log_returns, ddof=1))
     horizon = max(1, int(horizon_days))
@@ -490,9 +495,11 @@ def calculate_entry_plan(
     )
 
     batch_plan: list[dict[str, Any]] = []
-    per_batch_budget = None
+    cents = 0
     if budget_cny is not None and budget_cny > 0:
-        per_batch_budget = float(budget_cny) / batches
+        cents = int((Decimal(str(budget_cny)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    share, extra = divmod(cents, batches)
+    total_grams = Decimal(0)
 
     for idx in range(batches):
         price = current_price * ((1 - step_pct / 100) ** idx)
@@ -503,19 +510,20 @@ def calculate_entry_plan(
             "batch": idx + 1,
             "buy_price": round(price, 3),
             "status": row_status,
-            "trigger_condition": (
-                "条件满足后执行首批小仓。"
-                if idx == 0
-                else f"首批成交后，价格再回落 {step_pct:.1f}% 附近再执行第 {idx + 1} 批。"
-            ),
+            "trigger_condition": f"第 {idx + 1} 批独立监控，现价不高于目标价时到价。",
         }
-        if per_batch_budget is not None:
-            qty_gram = per_batch_budget / price if price > 0 else None
-            row["budget_cny"] = _round_optional(per_batch_budget, 2)
-            row["quantity_gram"] = _round_optional(qty_gram, 3)
+        if cents:
+            budget = Decimal(share + (idx < extra)) / 100
+            quantity = budget / Decimal(str(row["buy_price"])) if row["buy_price"] else Decimal(0)
+            total_grams += quantity
+            row["budget_cny"] = float(budget)
+            row["quantity_gram"] = _round_optional(quantity, 3)
         batch_plan.append(row)
 
-    avg_entry_price = mean(item["buy_price"] for item in batch_plan) if batch_plan else current_price
+    avg_entry_price = (
+        float(Decimal(cents) / 100 / total_grams) if total_grams
+        else mean(item["buy_price"] for item in batch_plan)
+    )
 
     if nearest_support and nearest_support.get("price"):
         stop_loss_price = float(nearest_support["price"]) * 0.995

@@ -5,19 +5,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.logging_config import get_logger
-from app.models import Base
-from config import settings
+from config import settings, LEGACY
 
 logger = get_logger(__name__)
 
 # 创建全局数据库引擎（带连接池）
-os.makedirs(os.path.dirname(settings.database_path), exist_ok=True)
+
 
 if not settings.database_path.endswith(".db"):
     logger.warning("Database path does not look like a SQLite file: %s", settings.database_path)
 
-if settings.database_pool_size > 0 and settings.database_path.endswith(".db"):
-    logger.warning("SQLite is being used with a connection pool; PostgreSQL is recommended for production.")
 
 if settings.database_pool_size == 0:
     # Disable pooling for tests
@@ -47,7 +44,8 @@ SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 def init_db():
     """初始化数据库表"""
-    Base.metadata.create_all(engine)
+    from app.local_store import initialize
+    initialize(settings.database_path, LEGACY)
 
 
 @contextmanager

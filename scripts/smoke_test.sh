@@ -1,110 +1,52 @@
 #!/usr/bin/env bash
+# Default is offline, using TestClient and a fresh private directory. --live only polls quotes.
 set -euo pipefail
-
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT_DIR"
-
-if [ -x "$ROOT_DIR/.venv312/bin/python" ]; then
-  DEFAULT_PYTHON_BIN="$ROOT_DIR/.venv312/bin/python"
-elif command -v python3 >/dev/null 2>&1; then
-  DEFAULT_PYTHON_BIN="python3"
-else
-  DEFAULT_PYTHON_BIN="python"
-fi
-
-PYTHON_BIN="${PYTHON_BIN:-$DEFAULT_PYTHON_BIN}"
-BASE_URL="${BASE_URL:-http://127.0.0.1:8000}"
-START_SERVER="${START_SERVER:-auto}"
-RUN_COLLECT="${RUN_COLLECT:-true}"
-SMOKE_TIMEOUT_SECONDS="${SMOKE_TIMEOUT_SECONDS:-30}"
-
-log() {
-  printf '[smoke] %s\n' "$*"
-}
-
-fail() {
-  printf '[smoke] ERROR %s\n' "$*" >&2
-  exit 1
-}
-
-fetch() {
-  local path="$1"
-  "$PYTHON_BIN" - "$BASE_URL$path" <<'PY'
-import sys
-from urllib.request import urlopen
-from urllib.error import HTTPError, URLError
-
-url = sys.argv[1]
-try:
-    with urlopen(url, timeout=5) as resp:
-        body = resp.read(2048).decode("utf-8", "replace")
-        print(body)
-except HTTPError as exc:
-    print(f"HTTP {exc.code}: {url}", file=sys.stderr)
-    sys.exit(1)
-except URLError as exc:
-    print(f"NETWORK {exc.reason}: {url}", file=sys.stderr)
-    sys.exit(1)
+cd "$(dirname "$0")/.."
+python_bin="${PYTHON_BIN:-.venv312/bin/python}"
+if [[ ! -x "$python_bin" ]]; then python_bin=python3; fi
+export GOLDPRICE_OFFLINE=1 GOLDPRICE_ENV_FILE="" GOLDPRICE_LEGACY="" ENABLE_NOTIFICATION=false
+case "${1:-}" in
+  --live) export GOLDPRICE_OFFLINE=0 ;;
+  "") ;;
+  *) echo "usage: $0 [--live]" >&2; exit 2 ;;
+esac
+"$python_bin" - <<'PY'
+import asyncio, tempfile, os
+from pathlib import Path
+with tempfile.TemporaryDirectory(prefix="goldprice-smoke-") as root:
+    os.environ.update(DATABASE_PATH=str(Path(root)/"test.db"),GOLDPRICE_HOME=root)
+    from app.access import TOKEN
+    from app.main import app
+    from config import OFFLINE
+    from app.scheduler import collect_job
+    from fastapi.testclient import TestClient
+    from app.database import init_db
+    from app.market import ingest
+    from app.collectors.markets import Tick,DOM
+    from datetime import datetime
+    init_db()
+    # Never start the production scheduler, even in --live mode.
+    if not OFFLINE:
+        asyncio.run(collect_job())
+    else:
+        now=int(datetime.fromisoformat("2026-06-18T14:00:00+08:00").timestamp())
+        ingest([Tick(DOM,700,now,"smoke")],now=now)
+    client=TestClient(app,base_url="http://127.0.0.1",headers={"Authorization":"Bearer "+TOKEN})
+    for path in ["/","/monitor","/api/health","/api/v2/markets","/api/v2/monitor","/api/v2/bars",
+                 "/api/price/current","/api/price/sources/latest","/api/analysis/indicators"]:
+        response=client.get(path)
+        if path.startswith("/api/") and not OFFLINE and response.status_code==404:
+            print(path,"当前无可用行情")
+            continue
+        if path=="/api/analysis/indicators" and response.status_code==404:
+            print(path,"样本不足")
+            continue
+        response.raise_for_status()
+        print(path,response.status_code)
+    if not OFFLINE:
+        values=client.get("/api/v2/markets").json()
+        print({k:(v["state"],v.get("ts")) for k,v in values["items"].items()})
+        if values["errors"]:
+            raise SystemExit(str(values["errors"]))
+    client.close()
 PY
-}
-
-wait_for_api() {
-  local deadline=$((SECONDS + SMOKE_TIMEOUT_SECONDS))
-  until fetch "/api/health" >/dev/null 2>&1; do
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      return 1
-    fi
-    sleep 1
-  done
-}
-
-log "initialize database"
-"$PYTHON_BIN" run.py --init-db
-
-started_by_smoke=false
-if ! fetch "/api/health" >/dev/null 2>&1; then
-  if [ "$START_SERVER" = "false" ]; then
-    fail "server is not reachable at $BASE_URL"
-  fi
-  log "start background server"
-  ./manage.sh start
-  started_by_smoke=true
-fi
-
-wait_for_api || fail "health endpoint not reachable at $BASE_URL"
-
-if [ "$RUN_COLLECT" = "true" ]; then
-  log "run one real collection"
-  "$PYTHON_BIN" - <<'PY'
-import asyncio
-from app.scheduler import collect_job
-
-asyncio.run(collect_job())
-PY
-fi
-
-log "check health"
-health_payload="$(fetch "/api/health")"
-printf '%s' "$health_payload" | grep -q '"app"' || fail "health payload missing app status"
-
-log "check current price"
-current_payload="$(fetch "/api/price/current")"
-printf '%s' "$current_payload" | grep -Eq 'price_cny_per_gram|price' || fail "current price payload missing price"
-
-log "check source quality"
-source_payload="$(fetch "/api/price/sources/latest")"
-printf '%s' "$source_payload" | grep -Eq 'primary_source|sources' || fail "source payload missing source fields"
-
-log "check indicators"
-indicator_payload="$(fetch "/api/analysis/indicators")"
-printf '%s' "$indicator_payload" | grep -Eq 'items|status' || fail "indicator payload missing fields"
-
-log "check frontend"
-frontend_payload="$(fetch "/")"
-printf '%s' "$frontend_payload" | grep -q 'GoldPrice' || fail "frontend HTML did not load"
-
-if [ "$started_by_smoke" = "true" ]; then
-  log "server was started by smoke test and is left running for inspection"
-fi
-
-log "smoke test passed"

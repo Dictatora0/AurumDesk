@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>周报与复盘 · GoldPrice</title>
+<link rel="stylesheet" href="/static/css/ledger.css">
+<link rel="stylesheet" href="/static/css/review.css">
+<script defer src="/static/js/review.js"></script>
+</head>
+<body>
+<header><div class="wrap line">
+  <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>GoldPrice</strong>
+  <nav><a href="/ledger">个人账本</a><a href="/ledger#funds">基金</a><a href="/monitor">行情监控</a><a href="/review" aria-current="page">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <small>本机数据 · 北京时间</small>
+</div></header>
+<main class="wrap">
+  <div class="title line between">
+    <h1>周报与复盘</h1>
+    <div class="tabs" aria-label="选择报告">
+      <button id="tab-weekly" aria-pressed="true">本周概览</button>
+      <button id="tab-strategy" aria-pressed="false">策略复盘</button>
+      <button id="tab-forecast" aria-pressed="false">预测验证</button>
+    </div>
+  </div>
+  <p id="feedback-review" role="status">正在读取本机数据…</p>
+  <div id="review-content" hidden>
+    <section id="weekly">
+      <div class="line between week-head">
+        <div><strong id="range"></strong><p id="journal-version"></p></div>
+        <div class="line week-tools">
+          <button id="prev-week" aria-label="上一周">‹</button>
+          <input type="date" aria-label="选择一周内的日期" min="1900-01-01" id="week-picker">
+          <button id="next-week" aria-label="下一周">›</button>
+          <button id="this-week">本周</button>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="sheet">
+          <div class="line between"><h2>国内金价 <small>Au99.99</small></h2><small id="coverage"></small></div>
+          <div class="line price-line"><strong id="last"></strong><span id="movement"></span></div>
+          <p id="last-note"></p>
+          <div id="week-chart"></div>
+          <p id="gap-days"></p>
+          <details><summary id="history-coverage">日线覆盖</summary><p id="history-range"></p><div id="ohlc-days"></div></details>
+          <div class="pair"><b>内外价差</b><span id="spread"></span><p id="pair-detail"></p></div>
+        </article>
+        <article class="sheet dark">
+          <div class="line between"><h2>期末持仓</h2><a href="/ledger">个人账本 ↗</a></div>
+          <p id="marks"></p>
+          <strong class="big" id="market-value"></strong>
+          <div id="position-stats" class="stats"></div>
+          <p id="mark-note"></p>
+        </article>
+      </div>
+      <article class="sheet">
+        <div class="line between"><h2>持仓明细</h2><small>投资金和首饰按纯金克重估值，基金按份估值</small></div>
+        <div id="positions"></div>
+      </article>
+      <article class="sheet">
+        <div class="line between"><h2>本周流水</h2><a href="/ledger">核对或更正 ↗</a></div>
+        <p>已实现盈亏按卖出实收减去移动加权结转成本计算。手续费已计入实付与实收。</p>
+        <div id="trades"></div>
+      </article>
+      <article class="sheet">
+        <h2>计划执行偏差</h2>
+        <p>偏差为本周未含费成交额减去目标价对应金额，正数表示买得更贵。批次累计实付包含手续费，按当前关联关系回算。</p>
+        <div id="deviations"></div>
+      </article>
+    </section>
+    <section id="strategy" hidden>
+      <article class="sheet">
+        <div class="line between"><h2>模拟策略 <small>Au99.99</small></h2><small>独立样本 · 不写入账本</small></div>
+        <p>按交易日 18 点前本机已收到的收盘价比较 5 日和 20 日均线。满足条件时，按下一交易日开盘价模拟买入，到指定自然日收盘评价。样本可重叠。</p>
+        <form id="simulation">
+          <label>模拟条件<select id="mode"><option value="trend">短均线高于长均线</option><option value="pullback">短均线低于长均线</option></select></label>
+          <label>截止日期<input type="date" id="until" min="1900-01-01" required></label>
+          <label>回看自然日<select id="window"><option>90</option><option selected>180</option><option>365</option><option>730</option></select></label>
+          <label>持有自然日<select id="horizon"><option>7</option><option>14</option><option>28</option></select></label>
+          <label>单边费用 (bp)<input id="fee-bps" type="number" min="0" max="500" required value="0"></label>
+          <label>单边滑点 (bp)<input id="slippage" type="number" min="0" max="500" required value="0"></label>
+          <button id="run-review" class="primary" type="submit">运行复盘</button>
+        </form>
+        <p>回看范围按自然日计算。1 bp 等于 0.01%，买入和卖出分别扣减。历史补录不作为过去已知数据。相同参数和数据版本复用已保存的结果。</p>
+      </article>
+      <article class="sheet">
+        <div class="line between"><h2>复盘记录</h2><select id="saved-runs" aria-label="最近 50 次复盘"></select></div>
+        <div id="run-result"></div>
+      </article>
+      <article class="sheet">
+        <h2>原始买入信号</h2>
+        <p>仅评估同一时间范围内已记录的国内买入信号，使用信号价与目标日收盘价，不扣模拟费用。信号不会改变持仓。</p>
+        <div id="signal-result"></div>
+      </article>
+    </section>
+    <section id="forecast" hidden>
+      <article class="sheet">
+        <div class="line between"><h2>实际留存的预测</h2><button id="toggle-capture"></button></div>
+        <p id="capture-note"></p>
+        <div id="live-stats" class="stats"></div>
+        <div id="live-table"></div>
+      </article>
+      <article class="sheet">
+        <div class="line between"><h2>历史顺序回放</h2><small>仅作模型检查</small></div>
+        <p>按首次入库的日线逐日推算，允许后来补录的历史资料。只用截至每个起点的价格，不计入实际预测成绩。</p>
+        <div id="replay-stats" class="stats"></div>
+        <div id="replay-table"></div>
+      </article>
+      <article class="sheet methodology">
+        <h2>如何读这些指标</h2>
+        <p id="model-version"></p>
+        <p>每个起点取最近 60 组相隔 7 个自然日的收盘价比值，至少需 30 组。用中位数推算目标价，第 10 和 90 百分位给出参考区间。重叠样本相互关联，区间并不保证命中。</p>
+        <p>平均绝对误差越小越好。基线假设目标价与起点收盘价相同。两者只比较同一批有目标日收盘价的记录，区间覆盖率按实际落在区间内的比例计算。</p>
+        <p>缺失率等于缺价数除以有效与缺价之和，未到期和已核休市另列。当天未收到收盘时记为待评估，不顺延。历史明细各显示最近 60 条，统计覆盖全部记录。</p>
+      </article>
+    </section>
+    <footer class="line between"><p>仅供记录与分析，所有金额以人民币计。不会执行交易。</p><button class="link" id="refresh-review">刷新数据 ↻</button></footer>
+  </div>
+</main>
+</body>
+</html>

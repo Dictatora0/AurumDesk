@@ -1,5 +1,4 @@
 from prometheus_client import Counter, Histogram, Gauge, CollectorRegistry
-from typing import Dict, Optional
 import time
 
 from config import settings
@@ -199,7 +198,7 @@ class MetricsCollector:
             import psutil
 
             # CPU使用率
-            cpu_percent = psutil.cpu_percent(interval=1)
+            cpu_percent = psutil.cpu_percent(interval=None)
             self.system_cpu_percent.set(cpu_percent)
 
             # 内存使用
@@ -244,10 +243,9 @@ class MetricsMiddleware:
         finally:
             duration = time.time() - start_time
             method = scope["method"]
-            path = scope["path"]
-
-            # 简化路径(移除ID等动态部分)
-            endpoint = self._simplify_path(path)
+            # Use the registered route template, never retain each distinct URL.
+            route = scope.get("route")
+            endpoint = self._simplify_path(getattr(route, "path", "/unmatched"))
 
             metrics_collector.record_http_request(
                 method=method,
@@ -261,7 +259,7 @@ class MetricsMiddleware:
         parts = path.split('/')
         simplified = []
         for part in parts:
-            if part.isdigit() or len(part) == 32:  # ID或UUID
+            if part.isdigit() or len(part) >= 32:  # ID或UUID
                 simplified.append('{id}')
             else:
                 simplified.append(part)

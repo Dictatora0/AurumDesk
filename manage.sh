@@ -148,29 +148,14 @@ is_running() {
 }
 
 detect_pid_by_port() {
-  ROOT_DIR="$ROOT_DIR" HOST="$HOST" PORT_START="$PORT_START" PORT_END="$PORT_END" "$PYTHON_BIN" - <<'PY' 2>/dev/null
-import os
-import sys
-
-try:
-    from app.port_manager import PortManager
-except Exception:
-    sys.exit(1)
-
-root = os.environ.get("ROOT_DIR", os.getcwd())
-host = os.environ.get("HOST", "127.0.0.1")
-start = int(os.environ.get("PORT_START", "8000"))
-end = int(os.environ.get("PORT_END", "8100"))
-
-manager = PortManager(project_root=root, host=host)
-for port in range(start, end + 1):
-    if manager.is_port_in_use(port):
-        info = manager.get_process_using_port(port)
-        if info and manager.belongs_to_project(info.cmdline):
-            print(f"{info.pid} {port}")
-            sys.exit(0)
-sys.exit(1)
+  (cd "$ROOT_DIR" && "$PYTHON_BIN" - <<'PY'
+from app.instance import existing
+data=existing()
+if not data:
+    raise SystemExit(1)
+print(data["pid"],data["port"])
 PY
+  )
 }
 
 resolve_health_url() {

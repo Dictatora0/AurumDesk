@@ -1,5 +1,8 @@
-import pandas as pd
-from typing import Dict, Optional
+from __future__ import annotations
+from typing import TYPE_CHECKING, Dict, Optional
+
+if TYPE_CHECKING:
+    import pandas as pd
 from app.database import get_db_session
 from app.models import PriceHistory
 from app.price_series import load_price_series
@@ -131,6 +134,14 @@ class IndicatorCalculator:
             return None
 
         current_price = df['price'].iloc[-1]
+        # Indicators use published closes. Label the live price separately when available.
+        from app.market import current, fresh, DOM
+        from app.local_store import connect
+        import time
+        with connect() as db:
+            ticker = current(db,DOM)
+            if fresh(ticker,int(time.time())):
+                current_price = ticker["price"]
 
         indicators = {
             "current_price": current_price,

@@ -9,6 +9,7 @@ from app.database import get_db_session, engine, init_db
 from app.models import PriceHistory, AnalysisSignal, PriceSource, PositionState, SourceDiagnostic
 from config import settings
 from app.main import app
+from app.access import TOKEN
 
 
 def build_valid_signal_indicators(price: float) -> dict:
@@ -36,7 +37,7 @@ def client():
     engine.dispose()
     if os.path.exists(settings.database_path):
         os.remove(settings.database_path)
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization":"Bearer "+TOKEN}) as test_client:
         init_db()
         yield test_client
     # Clean up after test

@@ -1,5 +1,7 @@
 import os
-import shutil
+import asyncio
+from pathlib import Path
+from app.local_store import daily_snapshot
 import statistics
 import json
 from datetime import datetime
@@ -12,7 +14,6 @@ except ModuleNotFoundError:  # pragma: no cover - handled at runtime
     AsyncIOScheduler = None
     CronTrigger = None
 
-from app.collectors import CollectorManager
 from app.database import get_session, get_db_session
 from app.models import PriceHistory, PriceSource, AnalysisSignal, SourceDiagnostic
 from app.analyzers.signals import SignalDetector
@@ -284,7 +285,8 @@ def run_analysis(
     if not payload:
         return False
 
-    notifier.notify_buy_signal(payload["price_cny_per_gram"], payload["indicators"])
+    if notifier.notify_buy_signal(payload["price_cny_per_gram"], payload["indicators"]) is False:
+        return False
     detector.mark_notified()
     return True
 
@@ -298,57 +300,74 @@ def backup_database(backup_dir: Optional[str] = None) -> Optional[str]:
         logger.warning("Database file not found for backup: %s", source_path)
         return None
 
-    backup_root = backup_dir or os.path.join("data", "backups")
+    backup_root = backup_dir or str(Path(source_path).parent / "backups")
     os.makedirs(backup_root, exist_ok=True)
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     filename = f"gold_price_{timestamp}.db"
     dest_path = os.path.join(backup_root, filename)
 
-    shutil.copy2(source_path, dest_path)
+    daily_snapshot(source_path, dest_path)
     logger.info("Database backup created: %s", dest_path)
     return dest_path
 
 
+def enqueue_signal(domestic):
+    from app.local_store import connect
+    from app.monitoring.events import queue, quiet_period
+    import time
+    detector = SignalDetector()
+    if not detector.check_buy_signal() or not detector.should_notify():
+        return
+    now = int(time.time())
+    with connect(write=True) as db:
+        signal = db.execute("SELECT id FROM domestic_analysis_signals ORDER BY id DESC LIMIT 1").fetchone()
+        if signal:
+            night = quiet_period(db, now)
+            body = f"Au99.99 {domestic['price']:.2f} 元/克，查看分析依据"
+            job = None if night else queue(db,now,"国内黄金 · 策略信号",body)
+            db.execute("""INSERT OR IGNORE INTO alert_events(at,rule,quote_id,contract,level,message,reason,night,notification)
+                VALUES(?,?,?,'',1,?,?,?,?)""",(now,"signal:"+str(signal[0]),domestic["id"],body,
+                "quiet" if night else "send",night,job))
+
+
 async def collect_job(app=None):
+    from app.collectors.markets import fetch_markets, DOM
+    from app.market import ingest
     runtime_state.mark_collection_started()
-    manager = CollectorManager(timeout=settings.data_source_timeout)
     try:
-        data = await manager.collect_all()
-        if not data:
-            runtime_state.mark_collection_failure("collector returned empty data")
+        ticks,errors = await fetch_markets()
+        changes = await asyncio.to_thread(ingest,ticks,errors)
+        if errors and not ticks:
+            runtime_state.mark_collection_failure("没有可解析的行情")
             return
-
-        history_id = save_collection(data)
-        if history_id is None:
-            reason = "collection rejected by price guard"
-            runtime_state.mark_collection_rejected(reason)
-            logger.warning("Skip analysis and broadcast because %s", reason)
-            return
-
-        run_analysis(enable_notify=settings.enable_notification)
         runtime_state.mark_collection_success()
+        if app and hasattr(app.state,"ws_manager"):
+            await app.state.ws_manager.broadcast({"type":"market_update","data":list(changes)})
+        if DOM in changes:
+            cn = changes[DOM]
+            if app and hasattr(app.state,"ws_manager"):
+                await app.state.ws_manager.broadcast({"type":"price_update","data":{
+                    "timestamp":datetime.fromtimestamp(cn["ts"]).isoformat(),
+                    "price_cny_per_gram":cn["price"],"source_count":1}})
+            await asyncio.to_thread(enqueue_signal,cn)
+    except Exception as e:
+        runtime_state.mark_collection_failure(type(e).__name__)
+        logger.exception("行情处理失败")
 
-        # 广播价格更新到 WebSocket 客户端
-        if app and hasattr(app.state, 'ws_manager'):
-            try:
-                await app.state.ws_manager.broadcast({
-                    "type": "price_update",
-                    "data": {
-                        "timestamp": data["timestamp"].isoformat(),
-                        "price_cny_per_gram": data["price_cny_per_gram"],
-                        "source_count": len(data.get("sources", {}))
-                    }
-                })
-            except Exception as e:
-                logger.error(f"Failed to broadcast price update: {e}")
-    except Exception as exc:
-        runtime_state.mark_collection_failure(str(exc))
-        logger.exception("collect_job failed")
-        raise
+
+def refresh_daily():
+    from app.official import SH, sync
+    from datetime import timedelta
+    today = datetime.now(SH).date()
+    sync(today-timedelta(days=7),today,refresh=True)
 
 
 def start_scheduler(app=None):
+    from config import OFFLINE
+    if OFFLINE:
+        runtime_state.set_scheduler_state(enabled=False,running=False)
+        return
     if AsyncIOScheduler is None:
         message = "APScheduler not installed; scheduler not started"
         logger.error(message)
@@ -368,10 +387,20 @@ def start_scheduler(app=None):
         "interval",
         seconds=settings.collection_interval,
         id="collect_job",
+        next_run_time=datetime.now(),
+        misfire_grace_time=20,
         max_instances=1,
         coalesce=True,
     )
 
+    from app.analyzers.review import capture_latest
+    scheduler.add_job(capture_latest,"interval",minutes=15,id="capture_forecast",next_run_time=datetime.now(),
+                      coalesce=True,max_instances=1,misfire_grace_time=120)
+    from app.funds import collect as collect_funds
+    scheduler.add_job(collect_funds,"interval",seconds=30,id="fund_quotes",next_run_time=datetime.now(),
+                      coalesce=True,max_instances=1,misfire_grace_time=20)
+    scheduler.add_job(refresh_daily, "cron", hour=17, minute=15, timezone="Asia/Shanghai",
+                      id="official", max_instances=1, misfire_grace_time=86400)
     if settings.backup_enabled:
         try:
             hour, minute = [int(x) for x in settings.backup_time.split(":")]
@@ -407,6 +436,10 @@ def start_scheduler(app=None):
 
 
 def shutdown_scheduler():
+    from config import OFFLINE
+    if OFFLINE:
+        runtime_state.set_scheduler_state(enabled=False,running=False)
+        return
     if state.scheduler and state.scheduler.running:
         state.scheduler.shutdown(wait=False)
         runtime_state.set_scheduler_state(enabled=True, running=False)

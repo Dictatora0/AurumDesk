@@ -121,8 +121,8 @@ def test_dashboard_uses_financial_terminal_fonts():
     html = INDEX_HTML.read_text(encoding="utf-8")
     css = STYLE_CSS.read_text(encoding="utf-8")
 
-    assert "IBM+Plex+Sans" in html
-    assert "IBM+Plex+Mono" in html
+    assert "fonts.googleapis.com" not in html
+    assert "fonts.gstatic.com" not in html
     assert '--font-display: "IBM Plex Sans", sans-serif;' in css
     assert '--font-mono: "IBM Plex Mono", monospace;' in css
 

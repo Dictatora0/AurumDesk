@@ -21,6 +21,13 @@ SOURCE_PROFILES: dict[str, dict[str, Any]] = {
         "trust_score": 0.92,
         "is_backup": False,
     },
+    "sge_au9999": {
+        "display_name": "新浪 Au99.99",
+        "kind": "market_portal",
+        "trust_tier": "medium",
+        "trust_score": 0.78,
+        "is_backup": True,
+    },
     "sina": {
         "display_name": "新浪财经",
         "kind": "market_portal",

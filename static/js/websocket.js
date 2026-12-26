@@ -142,13 +142,6 @@ class PriceWebSocket {
     // 触发自定义事件
     window.dispatchEvent(new CustomEvent('signal-alert', { detail: data }));
 
-    // 浏览器通知(如果用户授权)
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification('黄金价格买入提醒', {
-        body: `当前价格: ¥${data.price}/克\n${data.reason}`,
-        icon: '/static/favicon.ico'
-      });
-    }
   }
 
   updateStatus(status) {
@@ -196,11 +189,6 @@ function initWebSocket() {
   const wsUrl = `${protocol}//${host}/ws`;
 
   priceWS = new PriceWebSocket(wsUrl);
-
-  // 请求通知权限
-  if ('Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission();
-  }
 
   return priceWS;
 }

@@ -23,7 +23,7 @@ def _serialize_rule(rule: CustomAlertRule) -> dict:
         "name": rule.name,
         "rule_type": rule.rule_type,
         "threshold": rule.threshold,
-        "channels": _safe_load_channels(rule.channels),
+        "channels": ["system"],
         "enabled": bool(rule.enabled),
         "cooldown_minutes": int(rule.cooldown_minutes),
         "last_triggered_at": rule.last_triggered_at.isoformat() if rule.last_triggered_at else None,
@@ -75,7 +75,7 @@ def create_alert_rule(
     name: str = Query(..., min_length=1, max_length=120),
     rule_type: str = Query(..., description="price_above/price_below/rsi_above/rsi_below/daily_change_abs_gte"),
     threshold: float = Query(...),
-    channels: str = Query("system", description="Comma-separated channels: system,webhook,email,wechat"),
+    channels: str = Query("system", description="Local Mac notifications only"),
     cooldown_minutes: int = Query(60, ge=1, le=1440),
     enabled: bool = Query(True),
 ):
@@ -94,7 +94,7 @@ def create_alert_rule(
             name=name.strip(),
             rule_type=rule_type,
             threshold=float(threshold),
-            channels=serialize_channels(channel_list),
+            channels=serialize_channels(["system"]),
             cooldown_minutes=cooldown_minutes,
             enabled=enabled,
         )
@@ -142,7 +142,7 @@ def update_alert_rule(
 
         rule.name = next_name
         rule.threshold = next_threshold
-        rule.channels = serialize_channels(next_channels_list)
+        rule.channels = serialize_channels(["system"])
         rule.cooldown_minutes = next_cooldown
         rule.enabled = next_enabled
         session.flush()

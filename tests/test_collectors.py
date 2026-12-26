@@ -41,10 +41,10 @@ def test_collect_all_includes_invalid_sources():
     assert set(result["invalid_sources"].keys()) == {"gold_cn"}
 
 
-def test_collector_manager_registers_global_gold_backup():
+def test_legacy_domestic_collector_never_uses_global_gold():
     manager = CollectorManager(timeout=1)
 
-    assert any(isinstance(collector, GlobalGoldCollector) for collector in manager.collectors)
+    assert not any(isinstance(collector, GlobalGoldCollector) for collector in manager.collectors)
     assert any(isinstance(collector, SGEOfficialCollector) for collector in manager.collectors)
 
 

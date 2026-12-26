@@ -99,7 +99,7 @@ def calculate_forward_returns_from_series(
     for horizon_days in sorted(set(int(day) for day in horizons if int(day) > 0)):
         target_time = signal_time + timedelta(days=horizon_days)
         target_idx = bisect_left(price_timestamps, target_time)
-        if target_idx >= len(price_values):
+        if target_idx >= len(price_values) or price_timestamps[target_idx].date() != target_time.date():
             continue
 
         future_price = price_values[target_idx]

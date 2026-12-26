@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from typing import Optional
 import json
 from config import settings
-import numpy as np
 from app.trading_thresholds import TradingThresholds
 from app.cache import build_cache_key, get_json_cache, set_json_cache
 from app.logging_config import get_logger
@@ -320,6 +319,8 @@ class SignalDetector:
         # 最近3个点呈下降趋势
         if not (recent[0] > recent[1] > recent[2]):
             return False
+
+        import numpy as np
 
         return float(np.std(recent)) < float(np.std(previous))
 

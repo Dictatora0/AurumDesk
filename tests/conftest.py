@@ -1,4 +1,6 @@
 import os
+import tempfile
+import socket
 import sys
 
 import pytest
@@ -10,7 +12,25 @@ if ROOT not in sys.path:
 # Ensure settings parse during tests (override any host env)
 os.environ["DEBUG"] = "false"
 os.environ["ENABLE_NOTIFICATION"] = "false"
-os.environ["DATABASE_PATH"] = "/tmp/gold_price_test.db"
+_workdir = tempfile.TemporaryDirectory(prefix="goldprice-tests-")
+os.environ["DATABASE_PATH"] = os.path.join(_workdir.name, "test.db")
+os.environ["GOLDPRICE_HOME"] = _workdir.name
+os.environ["GOLDPRICE_OFFLINE"] = "1"
+os.environ["GOLDPRICE_ENV_FILE"] = ""
+os.environ["GOLDPRICE_LEGACY"] = ""
+
+
+@pytest.fixture(autouse=True)
+def disable_network(monkeypatch):
+    original = socket.socket.connect
+
+    def local_only(sock, address):
+        if isinstance(address, tuple) and address[0] not in {"127.0.0.1", "::1", "localhost"}:
+            raise OSError("External network disabled for tests")
+        return original(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", local_only)
+
 os.environ["LOG_TO_POSTGRES"] = "false"
 os.environ["REDIS_ENABLED"] = "false"
 

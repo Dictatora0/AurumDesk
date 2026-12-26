@@ -57,15 +57,9 @@ def test_manage_script_routes_cleanup_backfill_command():
     assert "cleanup-backfill)" in content
 
 
-def test_smoke_test_script_covers_real_system_flow():
-    assert SMOKE_TEST.exists(), "scripts/smoke_test.sh should exist"
+def test_smoke_defaults_to_isolation_and_explicit_live_mode():
     content = SMOKE_TEST.read_text(encoding="utf-8")
-
-    assert "run.py --init-db" in content
-    assert "./manage.sh start" in content
-    assert "collect_job" in content
-    assert "/api/health" in content
-    assert "/api/price/current" in content
-    assert "/api/price/sources/latest" in content
-    assert "/api/analysis/indicators" in content
-    assert 'fetch "/"' in content
+    for item in ("TemporaryDirectory","GOLDPRICE_OFFLINE=1","ENABLE_NOTIFICATION=false","--live",
+                 "collect_job","/api/health","/api/price/current","/api/v2/monitor","/monitor"):
+        assert item in content
+    assert "./manage.sh start" not in content

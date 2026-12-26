@@ -8,13 +8,6 @@
       content="黄金价格监控看板：实时行情、技术指标与买入信号分析"
     />
     <title>GoldPrice 黄金价格监控</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-      crossorigin
-    />
     <link rel="stylesheet" href="/static/css/style.css" />
     <link rel="stylesheet" href="/static/css/gold-ui.css" />
   </head>
@@ -23,7 +16,7 @@
     <main class="shell gui-app gui-shell">
       <header class="mast gui-topbar reveal" style="--delay: 0ms">
         <div class="mast-copy">
-          <p class="mast-kicker gui-kicker">Gold Strategy Console</p>
+          <a href="/monitor" class="mast-kicker gui-kicker">← 返回行情监控</a>
           <h1>黄金价格监控与买入信号</h1>
           <p class="mast-subtitle">多源价格校验 · 技术结构追踪 · 执行参数可视化</p>
         </div>
@@ -41,7 +34,7 @@
       <section class="hero-grid">
         <article class="card gui-card gui-hero-card hero-price reveal" style="--delay: 120ms">
           <div class="card-header gui-card-header">
-            <span>最新价格</span>
+            <span>Au99.99 最近报价</span>
             <span id="last-updated">--</span>
           </div>
           <div class="price-value gui-price" id="current-price">--</div>
@@ -134,7 +127,7 @@
 
       <section class="position-decision-panel reveal" style="--delay: 340ms">
         <article class="decision-tile gui-decision">
-          <p class="label">持仓状态</p>
+          <p class="label">持仓状态　<a href="/ledger">个人账本 ↗</a>　<a href="/review">周报与复盘 ↗</a></p>
           <p class="decision-value" id="position-status">未记录持仓</p>
           <p class="decision-note">用于补全买入、卖出和减仓决策</p>
         </article>
@@ -169,6 +162,7 @@
           <canvas id="priceChart"></canvas>
           <div id="candlestick-container" style="display: none"></div>
         </div>
+        <p class="performance-note" id="personal-chart-note"></p>
         <div class="chart-status-summary" id="chart-status-summary">
           <div class="chart-status-card">
             <p class="chart-status-label">折线图解读</p>
@@ -338,7 +332,7 @@
           <div class="details-grid">
         <article class="card gui-card signal-performance reveal" style="--delay: 560ms">
           <div class="card-header gui-card-header">
-            <span>信号回测表现</span>
+            <span>信号回测表现</span><a class="muted" href="/review#strategy">策略复盘 ↗</a>
             <span class="muted" id="backtest-window">7天窗口</span>
           </div>
           <div class="performance-overview">
@@ -455,7 +449,7 @@
             </select>
             <input id="alert-threshold" type="number" step="0.01" placeholder="阈值" required />
             <input id="alert-cooldown" type="number" min="1" max="1440" value="60" placeholder="冷却分钟" />
-            <input id="alert-channels" type="text" value="system" placeholder="system,email,wechat" />
+            <input id="alert-channels" type="text" value="system" readonly aria-label="仅 Mac 本机通知" />
             <button class="gui-button" type="submit">新增预警</button>
           </form>
           <p class="performance-note" id="custom-alert-status">等待加载预警规则</p>
@@ -554,7 +548,7 @@
         <article class="card gui-card forecast-panel reveal" style="--delay: 800ms">
           <div class="card-header gui-card-header">
             <span>价格预测</span>
-            <span class="muted">趋势预判</span>
+            <a class="muted" href="/review#forecast">独立预测验证 ↗</a>
           </div>
           <div class="performance-overview">
             <div class="metric-box gui-stat">
@@ -580,14 +574,14 @@
         <article class="card gui-card entry-plan-panel reveal" style="--delay: 840ms">
           <div class="card-header gui-card-header">
             <span>入场点位计算器</span>
-            <span class="muted">执行落地</span>
+            <a class="muted" href="/ledger#trial" id="review-plan">在个人账本新建计划 ↗</a>
           </div>
           <form id="entry-plan-form" class="entry-plan-form gui-field">
             <input id="entry-budget" type="number" step="100" min="0" placeholder="预算(元，可空)" />
             <input id="entry-batches" type="number" min="1" max="10" value="3" placeholder="分批数" />
             <input id="entry-step" type="number" min="0.2" max="20" step="0.1" value="2.0" placeholder="每批间隔%" />
             <input id="entry-target" type="number" min="0.5" max="40" step="0.1" value="5.0" placeholder="目标收益%" />
-            <button class="gui-button" type="submit">生成计划</button>
+            <button class="gui-button" type="submit">重新试算</button>
           </form>
           <p class="performance-note" id="entry-trigger-status">等待条件触发判断</p>
           <ul class="signal-list gui-list" id="entry-trigger-list">

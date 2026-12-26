@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 from typing import Optional
 
 from pydantic import Field, model_validator
@@ -41,12 +43,12 @@ class Settings(BaseSettings):
     backup_time: str = "02:00"
 
     # Web 服务配置
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8000
     debug: bool = False
 
     # Redis配置
-    redis_enabled: bool = True
+    redis_enabled: bool = False
     redis_host: str = "localhost"
     redis_port: int = 6379
     redis_db: int = 0
@@ -95,7 +97,7 @@ class Settings(BaseSettings):
     log_retention_days: int = 30
 
     class Config:
-        env_file = ".env"
+        env_file = os.environ.get("GOLDPRICE_ENV_FILE", str(Path(__file__).resolve().with_name(".env"))) or None
         case_sensitive = False
 
     @model_validator(mode="after")
@@ -105,4 +107,23 @@ class Settings(BaseSettings):
         return self
 
 
+ROOT = Path(__file__).resolve().parent
+HOME = Path(os.environ.get("GOLDPRICE_HOME", Path.home() / "Library/Application Support/GoldPrice")).expanduser().resolve()
 settings = Settings()
+_source = Path(settings.database_path).expanduser()
+if not _source.is_absolute():
+    _source = ROOT / _source
+# DATABASE_PATH from the process explicitly selects an isolated work DB.
+# A pre-existing .env still identifies the legacy source, never an upgrade target.
+if "DATABASE_PATH" in os.environ:
+    settings.database_path = str(_source.resolve())
+    LEGACY = os.getenv("GOLDPRICE_LEGACY") or None
+else:
+    settings.database_path = str(HOME / "monitor.db")
+    LEGACY = os.getenv("GOLDPRICE_LEGACY", str(_source) if _source.exists() or
+                       "database_path" in settings.model_fields_set else "") or None
+settings.host = "127.0.0.1"
+settings.redis_enabled = settings.log_to_postgres = False
+settings.alert_webhook_url = settings.alert_slack_webhook = None
+settings.alert_email_url = settings.alert_wechat_url = None
+OFFLINE = os.environ.get("GOLDPRICE_OFFLINE") == "1"

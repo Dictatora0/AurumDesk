@@ -5,9 +5,7 @@ from datetime import datetime, timedelta
 from statistics import mean
 from typing import Any, Optional
 
-import requests
 
-from app.collectors.global_gold import GlobalGoldCollector
 from app.database import get_db_session
 from app.logging_config import get_logger
 from app.models import PriceHistory, PriceSource
@@ -65,54 +63,18 @@ def _extract_quoted_fields(payload: str) -> list[str]:
 
 
 def fetch_usdcny_snapshot(timeout: float = 3.5) -> dict[str, Any]:
-    """
-    获取 USDCNY 即期快照。
-    这里使用新浪公开行情接口，失败时只返回空值，不阻断主流程。
-    """
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://finance.sina.com.cn",
-    }
-    try:
-        response = requests.get(FX_USDCNY_URL, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        response.encoding = "gbk"
-        payload = response.text
-        fields = _extract_quoted_fields(payload)
-
-        close = _safe_float(fields[8]) if len(fields) > 8 else None
-        previous = _safe_float(fields[3]) if len(fields) > 3 else None
-
-        if close is None:
-            close = GlobalGoldCollector.extract_usdcny_rate(payload)
-        if previous is not None and previous <= 0:
-            previous = None
-
-        change_pct = None
-        if close is not None and previous is not None and previous > 0:
-            change_pct = (close - previous) / previous * 100
-
-        return {
-            "pair": "USDCNY",
-            "name": fields[9] if len(fields) > 9 else "USDCNY 即期汇率",
-            "time": fields[0] if fields else None,
-            "close": _round_optional(close, 4),
-            "previous_close": _round_optional(previous, 4),
-            "change_pct": _round_optional(change_pct, 4),
-            "source": "sina",
-        }
-    except Exception as exc:
-        logger.warning("Failed to fetch USDCNY snapshot: %s", exc)
-        return {
-            "pair": "USDCNY",
-            "name": "USDCNY 即期汇率",
-            "time": None,
-            "close": None,
-            "previous_close": None,
-            "change_pct": None,
-            "source": "sina",
-            "error": str(exc),
-        }
+    from app.local_store import connect
+    from app.market import current, fresh
+    import time
+    with connect() as db:
+        q = current(db,"USD/CNY")
+        previous = db.execute("SELECT price FROM quotes WHERE symbol='USD/CNY' AND quality='ok' AND ts<=? ORDER BY ts DESC LIMIT 1",
+                              (int(time.time())-86400,)).fetchone()
+    close = q["price"] if fresh(q,int(time.time())) else None
+    return {"pair":"USDCNY","name":"美元人民币","time":datetime.fromtimestamp(q["ts"]).isoformat() if q else None,
+            "close":close,"previous_close":previous[0] if previous else None,
+            "change_pct":(close/previous[0]-1)*100 if close and previous else None,
+            "source":q["source"] if q else "missing"}
 
 
 def _build_macro_hint(
@@ -168,7 +130,7 @@ def calculate_macro_correlation(
             )
             .join(PriceSource, PriceSource.price_history_id == PriceHistory.id)
             .filter(PriceHistory.timestamp >= start_window)
-            .filter(PriceSource.source_name == "global_gold")
+            .filter(PriceSource.source_name.in_(["comparison_only","global_gold"]))
             .filter(PriceSource.is_valid.is_(True))
             .order_by(PriceHistory.timestamp.desc())
             .limit(limit)
@@ -184,7 +146,7 @@ def calculate_macro_correlation(
                 )
                 .join(PriceSource, PriceSource.price_history_id == PriceHistory.id)
                 .filter(PriceHistory.timestamp >= start_window)
-                .filter(PriceSource.source_name == "global_gold")
+                .filter(PriceSource.source_name.in_(["comparison_only","global_gold"]))
                 .order_by(PriceHistory.timestamp.desc())
                 .limit(limit)
                 .all()

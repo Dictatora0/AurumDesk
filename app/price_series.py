@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Literal, Optional
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
 
 from app.database import get_db_session
 from app.models import PriceHistory
@@ -29,6 +30,8 @@ class PriceSeries:
     end_time: Optional[datetime]
 
     def to_dataframe(self) -> pd.DataFrame:
+        import pandas as pd
+
         df = pd.DataFrame(
             [{"timestamp": point.timestamp, "price": point.price} for point in self.points]
         )
@@ -52,6 +55,8 @@ def _normalize_interval(interval: str) -> PriceSeriesInterval:
 def _resample_points(points: list[PricePoint], interval: PriceSeriesInterval) -> list[PricePoint]:
     if interval == "raw" or not points:
         return points
+
+    import pandas as pd
 
     df = pd.DataFrame(
         [{"timestamp": point.timestamp, "price": point.price} for point in points]
@@ -81,14 +86,22 @@ def load_price_series(
     normalized_interval = _normalize_interval(interval)
     start_time = datetime.now() - timedelta(days=lookback_days)
 
+    if normalized_interval == "1d":
+        from app.official import series
+        bars = series(lookback_days)
+        if bars:
+            daily = [PricePoint(datetime.fromisoformat(row["day"]),row["close"]) for row in bars]
+            if limit is not None:
+                daily = daily[-limit:] if limit > 0 else []
+            return PriceSeries(daily,"1d","1d",len(daily),daily[0].timestamp if daily else None,
+                               daily[-1].timestamp if daily else None)
+
     with get_db_session(read_only=True) as session:
         query = (
             session.query(PriceHistory.timestamp, PriceHistory.price_cny_per_gram)
             .filter(PriceHistory.timestamp >= start_time)
             .order_by(PriceHistory.timestamp.asc())
         )
-        if limit is not None:
-            query = query.limit(limit)
         rows = query.all()
 
     if apply_regime_filter:
@@ -100,6 +113,8 @@ def load_price_series(
         if price is not None and float(price) > 0
     ]
     points = _resample_points(raw_points, normalized_interval)
+    if limit is not None:
+        points = points[-limit:] if limit > 0 else []
 
     return PriceSeries(
         points=points,

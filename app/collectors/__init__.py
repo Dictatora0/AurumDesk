@@ -23,13 +23,8 @@ class CollectorManager:
     """数据采集管理器"""
 
     def __init__(self, timeout: int = 10):
-        self.collectors = [
-            SGEOfficialCollector(timeout),
-            SinaCollector(timeout),
-            EastMoneyCollector(timeout),
-            GoldCNCollector(timeout),
-            GlobalGoldCollector(timeout),
-        ]
+        # Compatibility collector only. The scheduler consumes typed, timestamped feeds.
+        self.collectors = [SGEOfficialCollector(timeout)]
 
     @staticmethod
     def filter_outliers(

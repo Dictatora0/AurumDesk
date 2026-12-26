@@ -1,0 +1,280 @@
+"""Exact decimal inputs and deterministic chronological replay for a personal account."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, localcontext, ROUND_HALF_UP
+import re
+from app.collectors.markets import SH
+
+D = Decimal
+ZERO = D(0)
+KINDS = {"gold": "投资金", "jewelry": "首饰", "etf": "黄金 ETF", "fund": "联接基金"}
+UNITS = {"gold": "克", "jewelry": "件", "etf": "份", "fund": "份"}
+SIDES = {"buy": "买入", "sell": "卖出", "opening": "期初"}
+FIELDS = set(
+    "kind side at quantity amount unit_price channel external_id fee basis code share item weight purity craft note unit".split()
+)
+
+
+class LedgerError(ValueError):
+    def __init__(self, message, status=422):
+        super().__init__(message)
+        self.status = status
+
+
+def check(ok, message, status=422):
+    if not ok:
+        raise LedgerError(message, status)
+
+
+def text(value, limit=80):
+    if value is None:
+        return ""
+    check(isinstance(value, (str, int, float)), "请使用文本或数字")
+    value = str(value).strip()
+    check(
+        len(value) <= limit and not any(ord(c) < 32 for c in value),
+        "文本过长或包含控制字符",
+    )
+    return value
+
+
+def number(value, label, places=8, zero=False):
+    raw = text(value)
+    check(
+        re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1," + str(places) + "})?", raw),
+        f"{label}格式不正确，最多 {places} 位小数",
+    )
+    x = D(raw)
+    check(x > 0 or zero, f"{label}须大于零")
+    return x
+
+
+def when(v):
+    try:
+        dt = datetime.fromisoformat(text(v).replace("/", "-"))
+    except ValueError as exc:
+        raise LedgerError("时间格式应为年-月-日 时:分:秒") from exc
+    check(1900 <= dt.year <= datetime.now(SH).year + 1, "日期超出可登记范围")
+    dt = dt.astimezone(SH) if dt.tzinfo else dt.replace(tzinfo=SH)
+    check(1900 <= dt.year and dt <= datetime.now(SH), "日期超出可登记范围")
+    return dt.replace(tzinfo=None, microsecond=0).isoformat(" ")
+
+
+def plain(n):
+    if n is None:
+        return None
+    s = format(n, "f")
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def money(n):
+    if n is None:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 54
+        x = n.quantize(D("0.01"), rounding=ROUND_HALF_UP)
+        return format(x if x else abs(x), "f")
+
+
+def unit_cost(cost, quantity):
+    if not quantity or cost is None:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 54
+        return plain(
+            (cost / quantity).quantize(D("0.00000001"), rounding=ROUND_HALF_UP)
+        )
+
+
+def normalize(raw):
+    check(not (set(raw) - FIELDS), "存在不支持的字段")
+    kind = text(raw.get("kind"))
+    side = text(raw.get("side"))
+    check(kind in KINDS and side in SIDES, "请选择资产类别和方向")
+    at = when(raw.get("at"))
+    check(text(raw.get("unit")) in ("", UNITS[kind]), "单位与资产不符")
+    q = number(raw.get("quantity"), "数量")
+    fee = number(raw.get("fee") if text(raw.get("fee")) else "0", "手续费", 2, True)
+    basis = text(raw.get("basis")) or "gross"
+    check(basis in ("gross", "net"), "金额口径不明")
+    if side == "opening":
+        check(not fee, "期初填含费总成本，手续费填零")
+    amount = (
+        number(raw["amount"], "金额", 2, side == "opening")
+        if text(raw.get("amount"))
+        else None
+    )
+    if text(raw.get("unit_price")):
+        check(basis == "gross", "单价只适用于未含手续费的金额")
+        with localcontext() as ctx:
+            ctx.prec = 54
+            calculated = D(money(q * number(raw["unit_price"], "单价")))
+        check(amount is None or amount == calculated, "单价、数量和金额不一致")
+        amount = calculated
+    check(
+        side == "opening" or (amount is not None and amount > 0),
+        "交易必须有正数金额或单价",
+    )
+    if amount is not None:
+        if side == "sell" and basis == "gross":
+            check(fee <= amount, "卖出手续费不能大于成交额")
+        if side == "buy" and basis == "net":
+            check(fee < amount, "实付金额应大于手续费")
+    entry = dict(
+        kind=kind,
+        side=side,
+        at=at,
+        quantity=plain(q),
+        amount=money(amount),
+        fee=money(fee),
+        basis=basis,
+        channel=text(raw.get("channel")),
+        external_id=text(raw.get("external_id")),
+        note=text(raw.get("note"), 300),
+        unit=UNITS[kind],
+        key=kind,
+        name=KINDS[kind],
+    )
+    if kind in ("etf", "fund"):
+        code = text(raw.get("code"))
+        share = text(raw.get("share")).upper()
+        check(re.fullmatch("[0-9]{6}", code), "基金代码须为 6 位数字")
+        check(
+            (kind == "etf" and not share) or re.fullmatch("[A-Z0-9]{1,8}", share),
+            "请填写份额类别，例如 A 或 C",
+        )
+        from app.collectors.funds import CATALOG
+
+        key = f"{kind}:{code}:{share}"
+        check(
+            key in CATALOG or all(i.code != code for i in CATALOG.values()),
+            "基金代码与资产类型或份额类别不符",
+        )
+        entry.update(
+            code=code,
+            share=share,
+            key=f"{kind}:{code}:{share}",
+            name=f"{KINDS[kind]} {code} {share}".strip(),
+        )
+    elif kind == "jewelry":
+        item = text(raw.get("item"), 48)
+        check(q == 1 and item, "首饰须按单件录入并填写唯一编号")
+        entry.update(item=item, key="jewelry:" + item, name=item)
+        if side != "sell":
+            weight = number(raw.get("weight"), "首饰毛重", 6)
+            purity = number(raw.get("purity"), "纯度百分比", 6)
+            check(purity <= 100, "纯度填写大于 0 且不超过 100 的百分数")
+            craft = number(
+                raw.get("craft") if text(raw.get("craft")) else "0", "工费", 2, True
+            )
+            check(amount is None or craft <= amount, "工费已含在金额中，不能高于金额")
+            entry.update(weight=plain(weight), purity=plain(purity), craft=money(craft))
+    return entry
+
+
+def duplicate_key(e):
+    return tuple(
+        e[k]
+        for k in ("key", "side", "at", "quantity", "amount", "fee", "basis", "channel")
+    )
+
+
+@dataclass
+class Holding:
+    asset: dict
+    quantity: D = ZERO
+    cost: D | None = ZERO
+    realized: D | None = ZERO
+    fees: D = ZERO
+    last_trade: str = ""
+    last_id: int = 0
+
+    def apply(self, e):
+        qty = D(e["quantity"])
+        fee = D(e["fee"])
+        gross = D(e["amount"]) if e["amount"] is not None else None
+        cash = gross
+        if e["basis"] == "gross" and gross is not None:
+            cash = gross - fee if e["side"] == "sell" else gross + fee
+        e["cash"] = money(cash)
+        e["profit"] = None
+        e["transferred"] = None
+        if e["side"] == "sell":
+            check(self.quantity >= qty, "卖出数量超过当时的持仓", 409)
+            if self.cost is not None:
+                transferred = (
+                    self.cost
+                    if self.quantity == qty
+                    else self.cost * qty / self.quantity
+                )
+                e["transferred"] = money(transferred)
+                e["profit"] = money(cash - transferred)
+                self.cost -= transferred
+                if self.realized is not None:
+                    self.realized += cash - transferred
+            else:
+                self.realized = None
+            self.quantity -= qty
+            if not self.quantity:
+                self.cost = ZERO
+        else:
+            if e["kind"] == "jewelry":
+                check(
+                    not self.last_trade, "首饰编号已使用，请为每件首饰分配唯一编号", 409
+                )
+            self.cost = None if self.cost is None or cash is None else self.cost + cash
+            self.quantity += qty
+        self.fees += fee
+        self.last_trade = e["at"]
+        self.last_id = max(self.last_id, e["id"])
+        e.update(
+            balance=plain(self.quantity),
+            remaining_cost=money(self.cost),
+            average=unit_cost(self.cost, self.quantity),
+        )
+
+
+def replay(entries):
+    holdings = {}
+    external = set()
+    fingerprints = {}
+    opening = {}
+    with localcontext() as ctx:
+        ctx.prec = 54
+        for entry in sorted(entries, key=lambda e: (e["at"], e["sequence"])):
+            key = entry["key"]
+            h = holdings.setdefault(key, Holding(entry))
+            ext = (entry["channel"], entry["external_id"])
+            fingerprint = duplicate_key(entry)
+            try:
+                if entry["side"] == "opening":
+                    check(not h.last_trade, "期初必须是该资产最早且唯一的起始记录", 409)
+                    opening[key] = entry["at"]
+                else:
+                    check(
+                        entry["at"] > opening.get(key, ""),
+                        "交易须晚于期初截止时间",
+                        409,
+                    )
+                if ext[1]:
+                    check(ext not in external, "该渠道的成交编号已存在", 409)
+                    external.add(ext)
+                prior = fingerprints.get(fingerprint)
+                check(
+                    prior is None or (ext[1] and prior),
+                    "疑似重复，请核对或填写不同成交编号",
+                    409,
+                )
+                fingerprints[fingerprint] = ext[1]
+                h.apply(entry)
+            except LedgerError as err:
+                where = (
+                    "第 " + str(entry["line"]) + " 行"
+                    if entry.get("line")
+                    else "流水 #" + str(entry["id"])
+                )
+                raise LedgerError(
+                    f"{where} · {entry['name']} · {err}", err.status
+                ) from err
+    return holdings

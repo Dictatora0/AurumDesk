@@ -65,7 +65,7 @@ def build_weekly_report(*, days: int = 7) -> dict[str, Any]:
                     PriceSource.price_cny_per_gram,
                     PriceSource.is_valid,
                 )
-                .filter(PriceSource.price_history_id == latest_history.id)
+                .filter(PriceSource.price_history_id == latest_history.id, PriceSource.source_name != "comparison_only")
                 .all()
             )
             health_rows = (

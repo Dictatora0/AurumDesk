@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 import bisect
 import json
 from datetime import datetime, timedelta
-from typing import Dict, Optional
+from typing import TYPE_CHECKING, Dict, Optional
 
-import numpy as np
-from sklearn.linear_model import LogisticRegression
+if TYPE_CHECKING:
+    from sklearn.linear_model import LogisticRegression
 
 from app.database import get_db_session
 from app.models import AnalysisSignal, PriceHistory
@@ -102,7 +104,7 @@ def _build_training_samples(
             continue
         target_time = signal_timestamp + timedelta(days=horizon_days)
         idx = bisect.bisect_left(price_timestamps, target_time)
-        if idx >= len(price_values):
+        if idx >= len(price_values) or price_timestamps[idx].date() != target_time.date():
             continue
 
         future_price = price_values[idx]
@@ -134,6 +136,9 @@ def _train_logistic_model(
         return None, len(features)
     if len(set(labels)) < 2:
         return None, len(features)
+
+    import numpy as np
+    from sklearn.linear_model import LogisticRegression
 
     model = LogisticRegression(
         max_iter=800,
@@ -189,6 +194,8 @@ def predict_upside_probability(
         return fallback_probability, "heuristic", sample_count, horizon_days
 
     try:
+        import numpy as np
+
         vector = np.asarray([_extract_features_from_payload(feature_payload)])
         probability = float(model.predict_proba(vector)[0][1])
     except Exception:

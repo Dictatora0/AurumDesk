@@ -218,14 +218,17 @@ def test_backup_database_creates_copy(tmp_path):
     backup_dir = tmp_path / "backups"
     os.makedirs(backup_dir, exist_ok=True)
 
-    # Create a fake db file
-    with open(settings.database_path, "w", encoding="utf-8") as f:
-        f.write("test")
+    import sqlite3
+    with sqlite3.connect(settings.database_path) as db:
+        db.execute("CREATE TABLE saved(v INTEGER)")
+        db.execute("INSERT INTO saved VALUES(42)")
 
     backup_path = backup_database(backup_dir=str(backup_dir))
 
     assert backup_path is not None
     assert os.path.exists(backup_path)
+    with sqlite3.connect(backup_path) as restored:
+        assert restored.execute("SELECT v FROM saved").fetchone() == (42,)
 
 
 def test_cleanup_backfill_batch_removes_orphan_history_and_invalid_signals():

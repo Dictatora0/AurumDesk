@@ -67,7 +67,7 @@ def test_belongs_to_project_false_for_other():
     assert manager.belongs_to_project(cmdline) is False
 
 
-def test_resolve_port_stops_previous_instance():
+def test_resolve_port_preserves_other_instance():
     class DummyManager(PortManager):
         def __init__(self):
             super().__init__(project_root="/Users/lifulin/Desktop/GoldPrice")
@@ -84,6 +84,9 @@ def test_resolve_port_stops_previous_instance():
                 cmdline="python /Users/lifulin/Desktop/GoldPrice/run.py",
             )
 
+        def find_available_port(self, start, end):
+            return start
+
         def stop_process(self, pid, timeout=5):
             self.stopped.append(pid)
             return True
@@ -94,8 +97,8 @@ def test_resolve_port_stops_previous_instance():
     manager = DummyManager()
     port = manager.resolve_port(8000, 8001, 8100)
 
-    assert port == 8000
-    assert manager.stopped == [123]
+    assert port == 8001
+    assert manager.stopped == []
 
 
 def test_resolve_port_uses_fallback_for_other_process():

@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta
 from typing import Dict
 
-import numpy as np
 
 from app.database import get_db_session
 from app.market_indicators import MarketIndicators
@@ -27,6 +26,8 @@ def _calculate_momentum_acceleration(price_values: list[float]) -> float:
         return (slope_second - slope_first) / baseline
 
     # 3点中位平滑，降低单点异常对斜率的破坏
+    import numpy as np
+
     smoothed = np.array(price_values, dtype=float)
     smoothed = np.convolve(smoothed, np.array([0.25, 0.5, 0.25]), mode="same")
     smoothed[0] = price_values[0]

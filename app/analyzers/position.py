@@ -44,6 +44,11 @@ def serialize_position_state(row: Optional[PositionState]) -> dict[str, Any]:
 
 
 def get_position_state() -> dict[str, Any]:
+    from app.ledger import store
+    from app.local_store import connect
+    with connect() as db:
+        if store.gold_enabled(db):
+            return store.position(db)
     with get_db_session(read_only=True) as session:
         row = session.query(PositionState).order_by(PositionState.updated_at.desc()).first()
         return serialize_position_state(row)
@@ -62,7 +67,12 @@ def save_position_state(
         None if target_quantity_gram is None else max(0.0, float(target_quantity_gram))
     )
 
+    from sqlalchemy import text
+    from app.ledger.core import check
     with get_db_session() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        enabled = session.execute(text("SELECT value FROM preferences WHERE key='ledger_gold'")).scalar()
+        check(enabled!="1","持仓已由账本计算，请在个人账本登记期初或更正交易",409)
         row = session.query(PositionState).order_by(PositionState.updated_at.desc()).first()
         if row is None:
             row = PositionState()

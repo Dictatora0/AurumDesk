@@ -60,6 +60,14 @@ def build_health_payload() -> dict:
     redis_ok, redis_message = check_redis() if settings.redis_enabled else (True, "Redis disabled")
     fresh_ok, fresh_message = check_data_freshness()
     runtime = runtime_state.snapshot()
+    from app.local_store import connect
+    from app.market import snapshot
+    try:
+        with connect() as db:
+            state = snapshot(db)
+            feeds = {k:v["state"] for k,v in state["items"].items()}
+    except Exception:
+        feeds = {}
 
     scheduler = runtime.get("scheduler", {})
     scheduler_running = bool(scheduler.get("running"))
@@ -76,6 +84,7 @@ def build_health_payload() -> dict:
     return {
         "status": "ok" if db_ok and fresh_ok and redis_ok and runtime_ok else "degraded",
         "app": "ok",
+        "markets": feeds,
         "environment": "development" if settings.debug else "production",
         "version": "2.0.0",
         "database": {"ok": db_ok, "message": db_message},

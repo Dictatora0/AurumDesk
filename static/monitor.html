@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GoldPrice · 黄金监控</title>
+  <link rel="stylesheet" href="/static/css/monitor.css">
+  <script src="/static/vendor/lightweight-charts.standalone.production.js" defer></script>
+  <script src="/static/js/monitor.js" defer></script>
+</head>
+<body>
+<header><div class="wrap">
+  <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>GoldPrice</strong>
+  <nav><a href="/ledger">个人账本</a><a href="/monitor" aria-current="page">行情监控</a><a href="#rules">提醒设置</a><a href="#runtime">运行自检</a><a href="#log">活动记录</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <small id="connection">正在连接本机服务</small>
+</div></header>
+<main class="wrap">
+  <p id="notice" role="status" hidden></p>
+  <section class="grid">
+    <article>
+      <div class="head"><h1>上海金交所 <span>Au99.99</span></h1><span id="dom-state"></span></div>
+      <div class="price"><strong id="dom-price">—</strong> 元 / 克</div>
+      <p id="dom-time">等待第一笔报价</p>
+      <div class="head chart-head"><h2 id="chart-label">官方日线</h2>
+        <div class="range" id="range">
+          <button data-days="0">分时</button><button data-days="30">1 月</button><button data-days="90" class="on">3 月</button><button data-days="365">1 年</button><button data-days="3650">全部</button>
+        </div></div>
+      <div id="ohlc"></div><div id="plot"></div>
+      <p id="origin" class="foot"></p>
+    </article>
+    <aside><h2>国际行情</h2><p>各品种独立更新 · 北京时间</p><div id="markets"></div>
+      <div class="spread"><b>内外盘价差</b><strong id="spread">—</strong><p id="premium"></p></div>
+    </aside>
+  </section>
+  <section class="panel" id="runtime" aria-labelledby="check-heading">
+    <div class="head"><h2 id="check-heading">运行自检</h2><small id="clock-window"></small></div>
+    <dl id="system-status"></dl>
+    <div id="readiness" role="status">正在检查夜间监控条件</div>
+    <details id="source-log"><summary id="source-log-label">各行情源请求与故障</summary>
+      <p>最近请求包含休市轮询。仅在收到时效合格的报价后更新有效时间。</p>
+      <div id="feed-log"></div>
+    </details>
+    <details id="transitions">
+      <summary>设备事件与恢复记录</summary>
+      <div class="grid logs">
+        <div><h3>最近设备事件</h3><div id="machine-events"></div></div>
+        <div><h3>恢复后首笔有效报价</h3><p id="resume-time"></p><div id="recovered"></div></div>
+      </div>
+    </details>
+  </section>
+  <section class="panel" id="rules">
+    <div class="head"><h2>价格与波动提醒</h2><button class="primary" id="new">＋ 添加规则</button></div>
+    <p>同一轮的新触发合并发送。回落后再次越线可重报，升级为重大波动时立即提醒。</p>
+    <form id="quiet"><b>夜间静默</b><input type="time" name="start" required aria-label="开始时间">至<input type="time" name="end" required aria-label="结束时间"><button>保存时段</button>
+      <small id="auth"></small><button type="button" id="test">测试本机通知</button></form>
+    <p>时区为上海。起止时间相同关闭静默。接电持续监控开关位于菜单栏。</p>
+    <div class="scroll"><table><thead><tr><th>品种</th><th>条件</th><th>普通</th><th>重大</th><th>冷却</th><th>状态</th><th>操作</th></tr></thead><tbody id="rules-body"></tbody></table></div>
+    <a href="/#custom-alert-form">查看原有国内规则 ↗</a>
+  </section>
+  <section class="panel" id="log">
+    <h2>活动记录</h2><p>系统接受通知后，能否看到横幅还取决于 Mac 通知设置和专注模式。</p>
+    <div class="grid logs"><div><h3>规则触发</h3><div id="events"></div></div><div><h3>本机通知</h3><div id="messages"></div></div></div>
+  </section>
+  <section class="panel"><h2>数据与运行状态</h2><p id="health"></p><div id="coverage"></div>
+    <details><summary>近 24 小时采集缺口和最近同步</summary><div id="sync"></div></details>
+    <details id="legacy"><summary>旧版混合报价 · 仅供查阅</summary><div id="old"></div><button id="more">继续加载</button></details>
+  </section>
+</main>
+<dialog id="editor"><form id="edit">
+  <h2>提醒规则</h2><label>监控品种<select name="symbol">
+  <option>Au99.99</option><option>XAU/USD</option><option>XAU/CNY</option><option value="GC">纽约黄金期货</option></select></label>
+  <label>触发条件<select name="mode"><option value="below">价格 ≤</option><option value="above">价格 ≥</option><option value="up">涨幅 ≥</option><option value="down">跌幅 ≥</option></select></label>
+  <label id="period">统计周期（分钟）<input name="minutes" type="number" min="1" max="1440" value="60" required></label>
+  <p id="units"></p>
+  <label>普通阈值<input name="threshold" step="any" type="number" min="0.000001" required></label>
+  <label>重大阈值<input name="major" step="any" type="number" min="0.000001" placeholder="可选"></label>
+  <label>冷却（分钟）<input name="cooldown" type="number" min="0" max="1440" value="30" required></label>
+  <p id="form-error" role="alert"></p><div class="head"><button type="button" id="cancel">取消</button><button class="primary">保存规则</button></div>
+</form></dialog>
+</body></html>
