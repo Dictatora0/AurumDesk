@@ -10,7 +10,11 @@ import time
 import psutil
 
 MIB = 1024**2
-BASE = Path.home() / "Applications/AurumDesk.app/Contents"
+# Upgrades can retain the original login-item path with a new Finder shortcut.
+BUNDLE = Path.home() / "Applications/AurumDesk.app"
+if not BUNDLE.exists():
+    BUNDLE = BUNDLE.with_name("GoldPrice.app")
+BASE = BUNDLE.resolve() / "Contents"
 TARGETS = {
     "menu": BASE / "MacOS/AurumDesk",
     "service": BASE / "Resources/service/AurumDeskService",

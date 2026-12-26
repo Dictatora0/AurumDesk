@@ -28,7 +28,7 @@ CPU 取进程用户态与内核态耗时增量，内存取 macOS 的 `phys_footp
 
 ## 复测
 
-在仓库根目录激活[项目 Python 环境](mac-monitor.md#开发与复测)，启动安装在 `~/Applications` 的 AurumDesk，待启动稳定后执行。
+在仓库根目录激活[项目 Python 环境](mac-monitor.md#开发与复测)，启动安装在 `~/Applications` 的 AurumDesk，待启动稳定后执行。脚本会解析[旧版升级](mac-monitor.md#从-goldprice-升级)保留的应用链接，也可直接识别原安装位置下的新版进程。
 
 ```sh
 python scripts/measure_runtime.py --seconds 90
