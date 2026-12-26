@@ -4,6 +4,10 @@ from datetime import datetime, timedelta
 from app.collectors.markets import SH, DOM, CNY, FUT, SPOT, UNITS
 from app.local_store import preference
 
+TEST_NOTIFICATION_TITLE = "AurumDesk · 测试通知"
+# Old deliveries remain in the same database after the rename.
+TEST_NOTIFICATION_TITLES = {TEST_NOTIFICATION_TITLE, "GoldPrice · 测试通知"}
+
 
 def quiet_period(db, now):
     start = preference(db, "start", "23:00")

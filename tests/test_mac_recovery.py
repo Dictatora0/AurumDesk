@@ -170,9 +170,10 @@ def test_overnight_report_separates_real_gap_permission_and_test_delivery(dbfile
                 (SPOT, t, t, 3000, "fixture", "ok"),
             )
         queue(db, begin + 1, "GoldPrice · 测试通知", "测试")
+        queue(db, begin + 2, "AurumDesk · 测试通知", "测试")
         data = report(db, date(2026, 6, 18))
         assert data["ready_for_review"] and data["blockers"] == []
-        assert len(data["test_deliveries"]) == 1 and data["deliveries"] == []
+        assert len(data["test_deliveries"]) == 2 and data["deliveries"] == []
         db.execute(
             "DELETE FROM cycles WHERE at BETWEEN ? AND ?", (begin + 30, begin + 90)
         )

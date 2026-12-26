@@ -10,10 +10,10 @@ import time
 import psutil
 
 MIB = 1024**2
-BASE = Path.home() / "Applications/GoldPrice.app/Contents"
+BASE = Path.home() / "Applications/AurumDesk.app/Contents"
 TARGETS = {
-    "menu": BASE / "MacOS/GoldPrice",
-    "service": BASE / "Resources/service/GoldPriceService",
+    "menu": BASE / "MacOS/AurumDesk",
+    "service": BASE / "Resources/service/AurumDeskService",
 }
 
 
@@ -26,7 +26,7 @@ def processes():
                     raise RuntimeError("发现多个同路径进程，无法比较")
                 found[name] = proc
     if set(found) != set(TARGETS):
-        raise RuntimeError("请先启动已安装的 GoldPrice")
+        raise RuntimeError("请先启动已安装的 AurumDesk")
     return found
 
 
@@ -75,7 +75,7 @@ def summarize(samples, elapsed):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="只读采样 GoldPrice 菜单栏和后台服务")
+    parser = argparse.ArgumentParser(description="只读采样 AurumDesk 菜单栏和后台服务")
     parser.add_argument("--seconds", type=int, default=90, help="采样秒数，默认 90")
     args = parser.parse_args()
     if sys.platform != "darwin" or not 1 <= args.seconds <= 3600:

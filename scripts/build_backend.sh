@@ -5,7 +5,7 @@ BUILD="$PWD/tmp/mac"
 mkdir -p "$BUILD"
 export PYINSTALLER_CONFIG_DIR="$BUILD/cache"
 PYTHON_BIN=${PYTHON_BIN:-python3}
-"$PYTHON_BIN" -m PyInstaller --noconfirm --onedir --name GoldPriceService \
+"$PYTHON_BIN" -m PyInstaller --noconfirm --onedir --name AurumDeskService \
   --specpath "$BUILD" --distpath "$BUILD/dist" --workpath "$BUILD/work" \
   --exclude-module pytest --exclude-module apprise --exclude-module pync \
   --exclude-module tkinter --exclude-module matplotlib --exclude-module pip \

@@ -1,6 +1,6 @@
 # Mac 常驻资源实测
 
-GoldPrice 1.5.1 保留默认 30 秒行情采集周期和 3 秒通知检查周期。可以关闭浏览器，只保留菜单栏。退出菜单栏应用会停止它启动的服务。
+更名前的 GoldPrice 1.5.1 保留默认 30 秒行情采集周期和 3 秒通知检查周期。可以关闭浏览器，只保留菜单栏。退出菜单栏应用会停止它启动的服务。
 
 ## 同机对比
 
@@ -28,7 +28,7 @@ CPU 取进程用户态与内核态耗时增量，内存取 macOS 的 `phys_footp
 
 ## 复测
 
-在仓库根目录激活[项目 Python 环境](mac-monitor.md#开发与复测)，启动安装在 `~/Applications` 的 GoldPrice，待启动稳定后执行。
+在仓库根目录激活[项目 Python 环境](mac-monitor.md#开发与复测)，启动安装在 `~/Applications` 的 AurumDesk，待启动稳定后执行。
 
 ```sh
 python scripts/measure_runtime.py --seconds 90

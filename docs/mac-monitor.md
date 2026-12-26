@@ -1,4 +1,4 @@
-# GoldPrice 的 Mac 本地监控
+# AurumDesk 金衡的 Mac 本地监控
 
 **行情监控仍在试运行，尚未通过正式启用验收。** 2026-12-26 在本机完成安装和初验。七项场景中的①至⑤和⑦已按相应方式验证。⑥仍缺部分实机记录。首次通知被拒，允许后已实测横幅及点击打开看板。七项场景全部通过后还要在外盘正常交易的夜晚完成一次实测。
 
@@ -6,12 +6,22 @@
 
 1.5.1 的后台占用对比、心跳写入频率和只读采样方法见 [Mac 常驻资源实测](runtime.md)。
 
+## 从 GoldPrice 升级
+
+从 1.5.2 起，应用名为 **AurumDesk（金衡）**。如从源码安装，请先完成[构建与自检](#开发与复测)。
+
+1. 在旧版菜单中查看「登录时启动」。如果已开启，先关闭该项再退出 GoldPrice。macOS 可能保留旧应用路径，导致新应用无法登记。
+2. 将新版放到 `~/Applications/AurumDesk.app` 并打开。只保留一个使用中的应用副本。
+3. 按升级前的偏好设置「登录时启动」，核对通知权限。从新菜单打开看板，确认原有记录可用。升级前的浏览器会话会失效。
+
+新旧版本共用 `local.goldprice.monitor`、`~/Library/Application Support/GoldPrice/` 和版本 5 工作库。请保留原目录，账本、计划和行情无需重新导入。已有脚本可继续使用 `GOLDPRICE_*` 环境变量。跨夜报告会将更名前后的测试通知都与正式提醒分开统计。
+
 ## 从菜单栏开始
 
-1. 打开 `~/Applications/GoldPrice.app`。菜单栏显示 Au99.99，数字旁的圆点表示目前没有可用于判断的实时国内价。展开查看来源状态、最近一次通知的提交结果和其他品种。
+1. 打开 `~/Applications/AurumDesk.app`。菜单栏显示 Au99.99，数字旁的圆点表示目前没有可用于判断的实时国内价。展开查看来源状态、最近一次通知的提交结果和其他品种。
 2. 选择 **打开行情看板**。行情监控页可以切换官方日线和分时，提醒设置页可以添加、暂停、编辑、删除规则或修改静默时段。活动记录页可以查触发依据、投递、旧版报价、采集中断和备份。关闭网页不影响采集。
-3. 选择 **通知设置**，在系统设置的「通知 → GoldPrice」打开「允许通知」，再选 **测试本机通知**。核对横幅、点击后能否进入看板以及活动记录中的状态。检查专注模式和横幅设置。显示「系统已接受」只能证明请求被接收，无法证明横幅已展示或已阅读。
-4. **登录时启动** 已在这台 Mac 上注册，可在菜单中关闭。**接电时夜间持续监控** 默认关闭。打开后仅在接电、静默时段内且后台可用时阻止闲置睡眠，允许熄屏。拔电、结束时段、关闭开关或退出时释放。合盖、手动睡眠、断网、关机仍可能漏采。选择 **退出 GoldPrice** 会停止它启动的服务。
+3. 选择 **通知设置**，在系统设置的「通知 → AurumDesk」打开「允许通知」，再选 **测试本机通知**。核对横幅、点击后能否进入看板以及活动记录中的状态。检查专注模式和横幅设置。显示「系统已接受」只能证明请求被接收，无法证明横幅已展示或已阅读。
+4. **登录时启动** 已在这台 Mac 上注册，可在菜单中关闭。**接电时夜间持续监控** 默认关闭。打开后仅在接电、静默时段内且后台可用时阻止闲置睡眠，允许熄屏。拔电、结束时段、关闭开关或退出时释放。合盖、手动睡眠、断网、关机仍可能漏采。选择 **退出 AurumDesk** 会停止它启动的服务。
 
 服务只监听本机回环地址，默认端口 8000，被占用时另选端口。菜单栏用 60 秒内有效的一次性凭据建立最长 24 小时的浏览器会话。会话失效或服务重启后请重新从菜单进入。请勿分享入口链接、`monitor.instance`、个人数据库或备份。所有通知通过本机应用处理。获取公开行情需要联网。
 
@@ -142,7 +152,7 @@ python scripts/night_report.py 2026-12-28
 
 ## 开发与复测
 
-日常使用已安装的应用，不需要项目虚拟环境。以下命令在仓库根目录执行。构建需要本机 Swift 工具链。构建产物为 `tmp/mac/GoldPrice.app`，使用本地临时签名，未公证。只在当前 Mac 上做过启动验证。不要同时从不同位置注册应用副本。
+日常使用已安装的应用，不需要项目虚拟环境。以下命令在仓库根目录执行。构建需要本机 Swift 工具链。构建产物为 `tmp/mac/AurumDesk.app`，使用本地临时签名，未公证。只在当前 Mac 上做过启动验证。不要同时从不同位置注册应用副本。
 
 ```bash
 python3.12 -m venv .venv-monitor
@@ -150,12 +160,12 @@ source .venv-monitor/bin/activate
 python -m pip install -r requirements.txt -r requirements-dev.txt pyinstaller==6.22.3 playwright
 python -m pytest -q
 mkdir -p tmp
-xcrun swiftc -parse-as-library macos/GoldPrice/MonitoringPolicy.swift macos/Tests/MonitoringPolicyTests.swift -o tmp/check-mac
+xcrun swiftc -parse-as-library macos/AurumDesk/MonitoringPolicy.swift macos/Tests/MonitoringPolicyTests.swift -o tmp/check-mac
 tmp/check-mac
 PYTHON_BIN="$VIRTUAL_ENV/bin/python" bash scripts/smoke_test.sh
 PYTHON_BIN="$VIRTUAL_ENV/bin/python" bash scripts/build_mac.sh
-codesign --verify --deep --strict tmp/mac/GoldPrice.app
-python scripts/check_dashboard.py tmp/mac/GoldPrice.app/Contents/Resources/service/GoldPriceService
+codesign --verify --deep --strict tmp/mac/AurumDesk.app
+python scripts/check_dashboard.py tmp/mac/AurumDesk.app/Contents/Resources/service/AurumDeskService
 ```
 
 浏览器回归使用本机 Chrome 和临时库。添加 `--live` 到冒烟命令才会查询公网行情。测试与日常运维请分开进行。

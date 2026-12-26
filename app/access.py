@@ -51,8 +51,8 @@ class LocalAccess:
             or (session and not owner and conn.query_params.get("open") == "menu")
         ):
             response = HTMLResponse(
-                """<!doctype html><meta charset="utf-8"><title>GoldPrice</title>
-                <p>请从 GoldPrice 菜单栏打开看板。</p><script>
+                """<!doctype html><meta charset="utf-8"><title>AurumDesk</title>
+                <p>请从 AurumDesk 菜单栏打开看板。</p><script>
                 const params=new URLSearchParams(location.search);
                 const plan=params.get('plan');
                 const fragment=/^[1-9][0-9]{0,17}$/.test(plan)?'#plan-'+plan:'';

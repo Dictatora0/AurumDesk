@@ -8,7 +8,7 @@ from config import settings
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="GoldPrice Service")
+    parser = argparse.ArgumentParser(description="AurumDesk Service")
     parser.add_argument("--init-db", action="store_true", help="Initialize database")
     parser.add_argument(
         "--cleanup-backfill",

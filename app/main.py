@@ -143,7 +143,7 @@ def create_app() -> FastAPI:
     # 初始化日志系统
     setup_logging()
 
-    app = FastAPI(title="GoldPrice", version="2.0.0")
+    app = FastAPI(title="AurumDesk", version="2.0.0")
 
     # 添加Prometheus指标中间件
     if settings.prometheus_enabled:
@@ -235,7 +235,7 @@ def create_app() -> FastAPI:
 
     @app.on_event("startup")
     async def on_startup():
-        logger.info("Starting GoldPrice application")
+        logger.info("Starting AurumDesk application")
         runtime_state.mark_app_started()
         if os.environ.get("GOLDPRICE_PARENT"):
             async def watch_parent():

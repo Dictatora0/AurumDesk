@@ -13,7 +13,7 @@ esac
 "$python_bin" - <<'PY'
 import asyncio, tempfile, os
 from pathlib import Path
-with tempfile.TemporaryDirectory(prefix="goldprice-smoke-") as root:
+with tempfile.TemporaryDirectory(prefix="aurumdesk-smoke-") as root:
     os.environ.update(DATABASE_PATH=str(Path(root)/"test.db"),GOLDPRICE_HOME=root)
     from app.access import TOKEN
     from app.main import app

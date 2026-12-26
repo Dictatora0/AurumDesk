@@ -1,1 +1,1 @@
-"""GoldPrice application package."""
+"""AurumDesk application package."""

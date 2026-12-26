@@ -13,7 +13,7 @@ def main():
     import psutil
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    with tempfile.TemporaryDirectory(prefix="goldprice-pulses-") as home:
+    with tempfile.TemporaryDirectory(prefix="aurumdesk-pulses-") as home:
         path = Path(home) / "monitor.db"
         os.environ.update(
             DATABASE_PATH=str(path),

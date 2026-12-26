@@ -56,13 +56,13 @@ def test_find_available_port_skips_used():
 
 
 def test_belongs_to_project_true_for_run_py():
-    manager = PortManager(project_root="/Users/lifulin/Desktop/GoldPrice")
-    cmdline = "python /Users/lifulin/Desktop/GoldPrice/run.py"
+    manager = PortManager(project_root="/tmp/AurumDesk")
+    cmdline = "python /tmp/AurumDesk/run.py"
     assert manager.belongs_to_project(cmdline) is True
 
 
 def test_belongs_to_project_false_for_other():
-    manager = PortManager(project_root="/Users/lifulin/Desktop/GoldPrice")
+    manager = PortManager(project_root="/tmp/AurumDesk")
     cmdline = "python /tmp/other/run.py"
     assert manager.belongs_to_project(cmdline) is False
 
@@ -70,7 +70,7 @@ def test_belongs_to_project_false_for_other():
 def test_resolve_port_preserves_other_instance():
     class DummyManager(PortManager):
         def __init__(self):
-            super().__init__(project_root="/Users/lifulin/Desktop/GoldPrice")
+            super().__init__(project_root="/tmp/AurumDesk")
             self.stopped = []
             self.checks = 0
 
@@ -81,7 +81,7 @@ def test_resolve_port_preserves_other_instance():
             return ProcessInfo(
                 pid=123,
                 name="python",
-                cmdline="python /Users/lifulin/Desktop/GoldPrice/run.py",
+                cmdline="python /tmp/AurumDesk/run.py",
             )
 
         def find_available_port(self, start, end):
@@ -112,7 +112,7 @@ def test_resolve_port_uses_fallback_for_other_process():
         def find_available_port(self, start, end):
             return 8002
 
-    manager = DummyManager(project_root="/Users/lifulin/Desktop/GoldPrice")
+    manager = DummyManager(project_root="/tmp/AurumDesk")
     port = manager.resolve_port(8000, 8001, 8100)
 
     assert port == 8002

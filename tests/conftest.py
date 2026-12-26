@@ -12,7 +12,7 @@ if ROOT not in sys.path:
 # Ensure settings parse during tests (override any host env)
 os.environ["DEBUG"] = "false"
 os.environ["ENABLE_NOTIFICATION"] = "false"
-_workdir = tempfile.TemporaryDirectory(prefix="goldprice-tests-")
+_workdir = tempfile.TemporaryDirectory(prefix="aurumdesk-tests-")
 os.environ["DATABASE_PATH"] = os.path.join(_workdir.name, "test.db")
 os.environ["GOLDPRICE_HOME"] = _workdir.name
 os.environ["GOLDPRICE_OFFLINE"] = "1"

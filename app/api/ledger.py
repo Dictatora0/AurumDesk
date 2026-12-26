@@ -128,7 +128,7 @@ def template(fmt: str):
     return Response(
         imports.template(fmt),
         media_type=mime,
-        headers={"Content-Disposition": f'attachment; filename="GoldPrice.{fmt}"'},
+        headers={"Content-Disposition": f'attachment; filename="AurumDesk.{fmt}"'},
     )
 
 

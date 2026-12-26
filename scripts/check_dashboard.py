@@ -149,6 +149,8 @@ with (
             )
             page.goto(url + "/?open=menu#" + ticket)
             page.wait_for_url("**/monitor")
+            assert "AurumDesk" in page.title()
+            assert page.locator("header .brand").inner_text().strip() == "AurumDesk"
             page.wait_for_load_state("networkidle")
             print(
                 page.locator("body").inner_text()[:240],
@@ -215,6 +217,8 @@ with (
             assert page.get_by_role("link", name="个人账本").count() == 1
             page.get_by_role("link", name="个人账本").click()
             page.wait_for_url("**/ledger")
+            assert "AurumDesk" in page.title()
+            assert page.locator("header .brand").inner_text().strip() == "AurumDesk"
             page.locator("#start-opening").wait_for()
             page.screenshot(path=str(work / "ledger-empty.png"))
             page.locator("#create").click()
@@ -312,6 +316,8 @@ with (
             new_ticket = json.load(opener.open(req))["ticket"]
             page.goto(url + "/?open=menu&view=ledger#" + new_ticket)
             page.wait_for_url("**/ledger")
+            assert "AurumDesk" in page.title()
+            assert page.locator("header .brand").inner_text().strip() == "AurumDesk"
             page.locator("#realized").filter(has_text="139.00").wait_for()
             print("ledger ui and CSV/XLSX checks passed")
             page.goto(url + "/")
@@ -519,6 +525,8 @@ with (
             new_ticket = json.load(opener.open(req))["ticket"]
             page.goto(url + "/?open=menu&view=review#" + new_ticket)
             page.wait_for_url("**/review")
+            assert "AurumDesk" in page.title()
+            assert page.locator("header .brand").inner_text().strip() == "AurumDesk"
             page.locator("#review-content").wait_for()
             page.locator("#week-chart svg").wait_for()
             page.locator("#history-coverage").click()

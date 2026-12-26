@@ -1,6 +1,6 @@
-# GoldPrice · Mac 本地黄金监控与个人账本
+# AurumDesk 金衡 · Mac 本地黄金监控与个人账本
 
-打开 GoldPrice.app，在菜单栏选择 **打开个人账本** 或 **打开行情看板**。行情页优先显示上金所 Au99.99，外盘和汇率独立监控。关闭浏览器后后台仍在运行，退出菜单栏应用会停止它启动的服务。
+打开 **AurumDesk.app**，在菜单栏选择 **打开个人账本** 或 **打开行情看板**。行情页优先显示上金所 Au99.99，外盘和汇率独立监控。关闭浏览器后后台仍在运行，退出菜单栏应用会停止它启动的服务。
 
 - [周报与复盘](docs/review.md) 可切换周次、对账、评估策略，并对比留存预测、历史回放与价格不变基线。
 - [黄金 ETF 与联接基金](docs/funds.md) 可查看场内价和单位净值、设置独立提醒、登记申购和确认份额。
@@ -9,6 +9,7 @@
 - [行情监控使用、验收与恢复说明](docs/mac-monitor.md)
 - [Mac 常驻资源实测](docs/runtime.md) 可查看菜单栏和后台服务的 CPU、内存、磁盘写入及复测方法。
 - [运行自检](docs/mac-monitor.md#查看运行自检) 可查看设备事件、各行情源最近故障、唤醒与网络恢复后首笔有效报价。
+- [构建与自检](docs/mac-monitor.md#开发与复测) 适用于从源码安装。原 GoldPrice 用户可按[升级说明](docs/mac-monitor.md#从-goldprice-升级)继续使用已有账本和偏好设置。
 - 工作库位于 `~/Library/Application Support/GoldPrice/monitor.db`。原项目的行情库只用于首次迁移。
 - 使用菜单栏或 `python scripts/check_local.py --open` 打开看板。直接访问端口无法取得敏感记录。当前版本仅支持本机通知。
 - 先通过七项场景验收，再完成一次真实跨夜运行，才正式用于日常监控。查看验收说明了解尚未验证的部分。
@@ -530,7 +531,7 @@ python -m pytest tests/test_candlestick.py -v
 ## 📁 项目结构
 
 ```
-GoldPrice/
+AurumDesk/
 ├── app/                    # 应用代码
 │   ├── analyzers/         # 分析模块
 │   │   ├── indicators.py  # 技术指标(RSI, MACD, 布林带)

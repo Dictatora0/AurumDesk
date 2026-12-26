@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>GoldPrice</string>
+<key>CFBundleExecutable</key><string>AurumDesk</string>
 <key>CFBundleIdentifier</key><string>local.goldprice.monitor</string>
-<key>CFBundleName</key><string>GoldPrice</string>
-<key>CFBundleVersion</key><string>6</string>
-<key>CFBundleShortVersionString</key><string>1.5.1</string>
+<key>CFBundleDisplayName</key><string>AurumDesk</string>
+<key>CFBundleName</key><string>AurumDesk</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.5.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>13.0</string>

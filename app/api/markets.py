@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.collectors.markets import DOM, CNY, FUT, SPOT, UNITS
 from app.local_store import connect, preference
 from app.market import snapshot
-from app.monitoring.events import queue, claim, acknowledge, measure
+from app.monitoring.events import TEST_NOTIFICATION_TITLE, queue, claim, acknowledge, measure
 from app.official import coverage, series
 from config import settings
 
@@ -204,7 +204,7 @@ def test_notification():
             "id": queue(
                 db,
                 int(time.time()),
-                "GoldPrice · 测试通知",
+                TEST_NOTIFICATION_TITLE,
                 "仅用于确认本机通知权限和展示效果",
             )
         }

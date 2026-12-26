@@ -10,6 +10,7 @@ from collections import Counter
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.collectors.markets import SH, UNITS, CNY, SPOT, TTL, closed
 from app.local_store import connect, preference
+from app.monitoring.events import TEST_NOTIFICATION_TITLES
 
 
 def report(db, day):
@@ -211,10 +212,10 @@ def report(db, day):
 
     for field in ("deliveries", "notifications"):
         result["test_" + field] = [
-            d for d in result[field] if d["title"] == "GoldPrice · 测试通知"
+            d for d in result[field] if d["title"] in TEST_NOTIFICATION_TITLES
         ]
         result[field] = [
-            d for d in result[field] if d["title"] != "GoldPrice · 测试通知"
+            d for d in result[field] if d["title"] not in TEST_NOTIFICATION_TITLES
         ]
     blockers = []
     if datetime.now(SH).timestamp() < stop + 180:

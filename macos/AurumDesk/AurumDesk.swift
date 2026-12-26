@@ -49,6 +49,7 @@ struct Ticket: Decodable { let ticket: String }
 
 @MainActor
 final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    // Keep the original data directory and bundle ID across the rename.
     let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/GoldPrice")
     var endpoint: Endpoint?
     var process: Process?
@@ -154,7 +155,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
         guard restarts < 4 else { status = "后台启动失败，请检查日志"; return }
         restarts += 1
         let child = Process()
-        child.executableURL = Bundle.main.resourceURL!.appendingPathComponent("service/GoldPriceService")
+        child.executableURL = Bundle.main.resourceURL!.appendingPathComponent("service/AurumDeskService")
         child.currentDirectoryURL = home
         var env = ProcessInfo.processInfo.environment
         for name in ["DATABASE_PATH","GOLDPRICE_LEGACY","GOLDPRICE_OFFLINE","GOLDPRICE_HOME","PYTHONPATH","PYTHONHOME"] {
@@ -273,7 +274,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                 end:m.end, ac:ac, enabled:overnight, secondsSinceContact:Date().timeIntervalSince(stamp)) {
             if !keepingAwake {
                 keepingAwake = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                    IOPMAssertionLevel(kIOPMAssertionLevelOn),"GoldPrice 夜间监控" as CFString,&assertion)==kIOReturnSuccess
+                    IOPMAssertionLevel(kIOPMAssertionLevelOn),"AurumDesk 夜间监控" as CFString,&assertion)==kIOReturnSuccess
                 if keepingAwake { transitions.append("assert_on") }
             }
         } else { releasePower() }
@@ -344,11 +345,11 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
 }
 
 @main
-struct GoldPriceApp: App {
+struct AurumDeskApp: App {
     @StateObject var model = Monitor()
     var body: some Scene {
         MenuBarExtra {
-            Text("GoldPrice  ·  "+model.status)
+            Text("AurumDesk 金衡  ·  "+model.status)
             if model.network == "offline" { Text("网络断开 · 等待恢复后新报价") }
             Divider()
             ForEach(["Au99.99","XAU/USD","XAU/CNY","USD/CNY","GC"],id:\.self) { key in
@@ -380,7 +381,7 @@ struct GoldPriceApp: App {
             }
             Button("查看本地日志") { NSWorkspace.shared.open(model.home) }
             Divider()
-            Button("退出 GoldPrice") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            Button("退出 AurumDesk") { NSApp.terminate(nil) }.keyboardShortcut("q")
         } label: {Text(model.label)}
     }
 }

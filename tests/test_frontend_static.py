@@ -12,7 +12,8 @@ CANDLESTICK_JS = Path(__file__).resolve().parents[1] / "static" / "js" / "candle
 def test_dashboard_header_copy_is_streamlined():
     html = INDEX_HTML.read_text(encoding="utf-8")
 
-    assert "GoldPrice · 智能监控" not in html
+    assert "<title>AurumDesk 黄金价格监控</title>" in html
+    assert "AurumDesk · 智能监控" not in html
     assert "实时采集、多源校验、技术指标与本机通知" not in html
 
 
