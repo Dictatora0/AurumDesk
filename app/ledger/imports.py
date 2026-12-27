@@ -25,7 +25,7 @@ from .core import (
     KINDS,
     text,
 )
-from . import store
+from . import store, budgets
 
 COLUMNS = dict(
     kind="类别",
@@ -305,6 +305,9 @@ def preview(name, content, mapping, replace):
         todo, skip, replaced, conflicts = reconcile(store.active(db), items, replace)
         errors += conflicts
         answer = dict(
+            matches=budgets.pending_matches(
+                db, [dict(it["entry"], line=it["line"]) for it in todo]
+            ),
             columns=COLUMNS,
             headers=headers,
             mapping=mapped,
@@ -336,7 +339,7 @@ def preview(name, content, mapping, replace):
     return answer
 
 
-def confirm(token, approved):
+def confirm(token, approved, matches=()):
     def batch(db):
         row = db.execute(
             "SELECT * FROM ledger_imports WHERE token=?", (token,)
@@ -364,8 +367,17 @@ def confirm(token, approved):
                 "UPDATE ledger_entries SET state='replaced',changed=? WHERE id=? AND state='active'",
                 (now, op["id"]),
             )
-        for item in data["rows"]:
-            store.insert(db, item["entry"], batch=token, line=item["line"])
+        inserted = {
+            item["line"]: store.insert(
+                db, item["entry"], batch=token, line=item["line"]
+            )
+            for item in data["rows"]
+        }
+        for match in matches:
+            check(match.line in inserted, "请核对匹配行", 409)
+            budgets.match_order(
+                db, match.order_id, inserted[match.line], match.accept_difference
+            )
         out = store.finish(db)
         db.execute("UPDATE ledger_imports SET confirmed=? WHERE token=?", (now, token))
         return dict(added=len(data["rows"]), **out)

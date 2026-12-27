@@ -252,3 +252,67 @@ def test_recovery_report_checks_quote_time_and_live_power_release(dbfile):
     assert audit["network"]["seconds"] == 15
     assert audit["network"]["first_valid"][DOM]["lag_seconds"] == 8
     assert audit["network"]["old_quote_events"] == 1
+
+
+def test_sleep_interval_is_explicitly_unknown_before_and_after_first_valid_quote(
+    dbfile,
+):
+    from app.monitoring.recovery import heartbeat, runtime
+
+    ingest([Tick(DOM, 702, T, "预备")], now=T)
+    with connect(write=True) as db:
+        heartbeat(
+            db,
+            dict(at=T + 300, network="online"),
+            [
+                dict(id="s", kind="sleep", at=T + 3),
+                dict(id="w", kind="wake", at=T + 300),
+            ],
+        )
+        (gap,) = runtime(db, snapshot(db, T + 301), T + 301)["sleep_gaps"]
+        assert gap == dict(start=T + 3, end=T + 300, crossed=None)
+        assert not db.execute("SELECT 1 FROM alert_events").fetchone()
+    ingest([Tick(DOM, 698, T + 304, "恢复")], now=T + 304)
+    with connect() as db:
+        assert runtime(db, snapshot(db, T + 304), T + 304)["sleep_gaps"] == [gap]
+        assert db.execute("SELECT at FROM alert_events").fetchone()[0] == T + 304
+
+
+def test_native_menu_includes_stable_event_and_notification_ids_without_balances(
+    dbfile, monkeypatch
+):
+    import os
+    from types import SimpleNamespace
+    from app.api import markets
+
+    monkeypatch.setattr(markets, "time", SimpleNamespace(time=lambda: T + 1))
+    ingest([Tick(DOM, 699, T, "样本")], now=T)
+    with TestClient(app, base_url="http://127.0.0.1", headers=OWNER) as c:
+        pulse = c.post(f"/native/claim?pid={os.getpid()}&permission=denied").json()
+        assert pulse["markets"]["latest_notice"]["id"] == pulse["id"]
+        (item,) = pulse["markets"]["tasks"]
+        assert item == dict(id=1, at=T, notification=pulse["id"], symbol=DOM)
+        assert pulse["markets"]["collection"] == "采集正常"
+
+
+@pytest.mark.parametrize(
+    ("query", "target"),
+    [
+        ("view=notification&id=15", "/monitor?notification=15"),
+        ("view=event&id=7", "/monitor?event=7"),
+        ("view=legacy&plan=3", "/monitor?legacy=1&plan=3"),
+        ("view=today", "/today"),
+        ("view=ledger&plan=1", "/ledger#plan-1"),
+        ("view=notification&id=-7", "/monitor"),
+        ("view=event&id=12345678901234567890000", "/monitor"),
+        ("view=event&id=1&id=2", "/monitor"),
+        ("view=event&id=%2B1", "/monitor"),
+        ("view=https://evil.test", "/monitor"),
+    ],
+)
+def test_ticket_bootstrap_only_routes_to_predefined_local_views(query, target):
+    from starlette.datastructures import QueryParams
+    from app import access
+
+    assert hasattr(access, "ticket_target")
+    assert access.ticket_target(QueryParams(query)) == target

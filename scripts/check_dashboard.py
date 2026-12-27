@@ -567,6 +567,141 @@ with (
             )
             assert not errors, errors
             print("ui passed")
+            page.goto(url + "/today")
+            page.locator("#assets .record").first.wait_for()
+            assert "Au99.99" in page.locator("#markets").inner_text()
+            page.locator("#privacy").click()
+            assert not page.locator("#personal").is_visible()
+            page.locator("#privacy").click()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(work / "today-390.png"), full_page=True)
+            page.set_viewport_size({"width": 1320, "height": 920})
+            page.locator("#add-quote").click()
+            form = page.locator("#price-form")
+            form.locator("[name=channel]").fill("测试银行")
+            form.locator("[name=source]").fill("隔离样本")
+            form.locator("[name=ask]").fill("697")
+            form.locator("button[type=submit]").click()
+            page.locator("#quotes").get_by_text(
+                "测试银行", exact=False
+            ).first.wait_for()
+            page.screenshot(path=str(work / "today.png"), full_page=True)
+            assert not errors, errors
+            print("today: privacy, assets, channel quotes, 390 + 1320")
+            page.locator("#budget-open").click()
+            page.locator("#start-period").click()
+            budget = page.locator("#budget-edit")
+            budget.locator("[name=amount]").fill("10000")
+            budget.locator("button[type=submit]").click()
+            budget.locator("#budget-confirm").click()
+            page.locator("#budget-period").get_by_text(
+                "初始额度", exact=False
+            ).first.wait_for()
+            page.screenshot(path=str(work / "budget.png"))
+            page.locator("#budget-modal .close").first.click()
+            page.locator("#budget-summary").get_by_text(
+                "可用总额度", exact=False
+            ).first.wait_for()
+            print("budget preview and confirmation")
+            page.locator("#goal-open").click()
+            goal = page.locator("#goal-form")
+            goal.locator("[name=kind]").select_option("cap")
+            goal.locator("[name=value]").fill("3000")
+            goal.locator("button[type=submit]").click()
+            goal.locator("#goals").get_by_text("持仓超过", exact=False).wait_for()
+            goal.locator("#goals button").first.click()
+            goal.locator("#goals button").first.wait_for(state="detached")
+            page.keyboard.press("Escape")
+            page.locator("#basket-open").click()
+            page.locator("#basket-add").click()
+            for name, value in dict(
+                price="697", step="1", fee="5", minimum_fee="3"
+            ).items():
+                page.locator(f"#basket-rows [name={name}]").fill(value)
+            page.locator("#basket-form button[type=submit]").click()
+            page.locator("#basket-result").get_by_text(
+                "剩余总额度", exact=False
+            ).wait_for()
+            page.keyboard.press("Escape")
+            before_trades = page.evaluate(
+                "fetch('/api/v2/transactions').then(r=>r.json()).then(v=>v.items.length)"
+            )
+            assert not errors, errors
+            page.locator("#decision-open").click()
+            calc = page.locator("#decision-form")
+            for name, value in dict(
+                price="697", quantity="2", step="1", fee="5", limit="695"
+            ).items():
+                calc.locator(f"input[name={name}]").fill(value)
+            calc.locator("button[type=submit]").click()
+            page.locator("#preview-result").get_by_text(
+                "1,399.00", exact=False
+            ).first.wait_for()
+            page.screenshot(path=str(work / "decision.png"))
+            page.locator("#keep-decision").click()
+            page.locator("#defer-reason").fill("等待渠道价回落")
+            page.locator("#defer-save").click()
+            page.locator("#outcomes").get_by_text(
+                "等待渠道价回落", exact=False
+            ).first.wait_for()
+            page.keyboard.press("Escape")
+            page.goto(url + "/review")
+            page.locator("#decision-week").get_by_text(
+                "等待渠道价回落", exact=False
+            ).first.wait_for()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert before_trades == page.evaluate(
+                "fetch('/api/v2/transactions').then(r=>r.json()).then(v=>v.items.length)"
+            )
+            print("threshold, basket and decision saved and reviewed with no trade")
+            before = page.evaluate(
+                "fetch('/api/v2/ledger').then(r=>r.json()).then(v=>v.version)"
+            )
+            page.goto(url + "/monitor?notification=1")
+            page.locator("#notification-detail[open]").wait_for()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.keyboard.press("Escape")
+            page.locator("#notification-detail").wait_for(state="hidden")
+            assert before == page.evaluate(
+                "fetch('/api/v2/ledger').then(r=>r.json()).then(v=>v.version)"
+            )
+            assert not errors, errors
+            # Simulate an actual recorded sale in the private test ledger.
+            original = page.evaluate("""async () => {
+              const get=async()=> (await fetch('/api/v2/budgets')).json();
+              const orig=await get();
+              const r=await fetch('/api/v2/transactions',{method:'POST',
+                headers:{'Content-Type':'application/json'},body:JSON.stringify({
+                version:orig.version,entry:{at:orig.period.at,kind:'gold',quantity:'1',side:'sell',
+                  amount:'705',fee:'5',channel:'测试银行',external_id:'isolated-sale-1'}})});
+              if(!r.ok)throw Error(await r.text());
+              const sold=await get();
+              if(sold.balance!==orig.balance)throw Error('自动回补');
+              return Number(sold.balance);
+            }""")
+            page.goto(url + "/today")
+            page.locator("#budget-open").click()
+            page.get_by_role("button", name="全部或部分回补").first.click()
+            budget = page.locator("#budget-edit")
+            assert budget.locator("[name=amount]").input_value() == "700.00"
+            budget.locator("[name=amount]").fill("200")
+            budget.locator("button[type=submit]").click()
+            budget.locator("#budget-confirm").click()
+            page.locator("#budget-rest").get_by_text(
+                "可回补 ¥500.00", exact=False
+            ).first.wait_for()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert (
+                page.evaluate(
+                    "fetch('/api/v2/budgets').then(r=>r.json()).then(v=>Number(v.balance))"
+                )
+                == original + 200
+            )
+            assert not errors, errors
+            print(
+                "partial replenishment 200/700 verified, keyboard and mobile checks passed"
+            )
             browser.close()
     finally:
         proc.terminate()

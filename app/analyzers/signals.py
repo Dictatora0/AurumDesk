@@ -274,6 +274,8 @@ class SignalDetector:
         merged["confirmation_flags"] = unified["confirmation_flags"]
         merged["risk_flags"] = unified["risk_flags"]
         merged["regime"] = unified["regime"]
+        for field in ("probability_source","probability_samples","probability_horizon_days","probability_reason","probability_span","probability_version"):
+            merged[field] = unified.get(field)
         merged["upside_probability"] = unified["upside_probability"]
         merged["downside_risk_bp"] = unified["downside_risk_bp"]
         merged["expected_return_bp"] = unified["expected_return_bp"]
@@ -384,6 +386,7 @@ class SignalDetector:
             # 合并指标和评估结果
             signal_data = {
                 **indicators,
+                "probability_observed": int(datetime.now().timestamp()),
                 "evaluation_score": evaluation["score"],
                 "evaluation_reasons": evaluation["reasons"],
                 "risk_flags": evaluation.get("risk_flags", []),
@@ -393,6 +396,7 @@ class SignalDetector:
                 "entry_weak": evaluation.get("entry_weak", False),
                 "regime": evaluation.get("regime"),
                 "upside_probability": evaluation.get("upside_probability"),
+                **{k:evaluation.get(k) for k in ("probability_source","probability_samples","probability_horizon_days","probability_reason","probability_span","probability_version")},
                 "downside_risk_bp": evaluation.get("downside_risk_bp"),
                 "expected_return_bp": evaluation.get("expected_return_bp"),
                 "suggested_position_pct": evaluation.get("suggested_position_pct"),

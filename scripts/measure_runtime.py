@@ -53,10 +53,10 @@ def read(proc, lib):
     )
 
 
-def summarize(samples, elapsed):
+def summarize(samples, elapsed, targets=TARGETS):
     result = {}
-    for name in (*TARGETS, "total"):
-        keys = TARGETS if name == "total" else [name]
+    for name in (*targets, "total"):
+        keys = targets if name == "total" else [name]
 
         def value(row, key):
             return sum(row[n][key] for n in keys)

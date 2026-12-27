@@ -95,6 +95,8 @@ def test_market_spread_gaps_and_coverage(c):
         bar(db, "2026-06-15", 660)
         for sym, clock, p in [
             ("Au99.99", "10:00:00", 607),
+            ("USD/CNY", "10:01:00", 7),
+            ("XAU/USD", "10:01:00", 2666),
             ("XAU/CNY", "10:01:00", 600),
             ("Au99.99", "17:00:00", 625),
         ]:
@@ -103,6 +105,8 @@ def test_market_spread_gaps_and_coverage(c):
                 "insert into quotes(symbol,ts,received,price,source,quality) values(?,?,?,?,'test','ok')",
                 (sym, t, t, p),
             )
+        db.execute("""UPDATE quotes SET spot_id=(SELECT id FROM quotes WHERE symbol='XAU/USD'),
+                    fx_id=(SELECT id FROM quotes WHERE symbol='USD/CNY') WHERE symbol='XAU/CNY'""")
     m = data(c)["market"]
     assert m["expected"] == 5 and m["covered"] == 2 and m["coverage"] == 40
     assert len(m["missing"]) == 3 and m["spread"]["value"] == 7
@@ -117,7 +121,9 @@ def test_personal_replay_fee_correction_plan_and_future(c):
         buy = trade(db, "buy", "2026-06-08", "2", "1200", "4")
         trade(db, "sell", "2026-06-12", "1", "610", "1")
         trade(db, "buy", "2026-06-15", "1", "800")
-        db.execute("insert into plans values(1,'gold','月度',590,1,3,0)")
+        db.execute(
+            "insert into plans(id,asset,name,reference,created,version,paused) values(1,'gold','月度',590,1,3,0)"
+        )
         db.execute(
             "insert into plan_batches(id,plan_id,ordinal,target,budget) values(1,1,1,590,1200)"
         )
@@ -393,3 +399,253 @@ def test_no_actual_score_scheduled_for_closed_target(c):
         f = forecast(db, ts(end))["live"]
         assert f["rows"][0]["holiday"] is True
         assert f["valid"] == 0 and f["missing"] == 0
+
+
+@pytest.mark.parametrize("gap,ok", [(120, True), (121, False), (200, False)])
+def test_spread_compares_all_three_feeds_as_of_receipt(c, gap, ok):
+    from app.analyzers.weekly import paired_spread
+    from app.market import snapshot
+    from app.collectors.markets import SPOT, DOM, FX, CNY
+
+    start = ts(DAY, "10:00:00")
+    with connect(write=True) as db:
+
+        def quote(symbol, offset, value, spot=None, fx=None):
+            qt = start + offset
+            key = db.execute(
+                "insert into quotes(symbol,ts,received,price,source,quality,spot_id,fx_id) values(?,?,?,?,'test','ok',?,?)",
+                (symbol, qt, qt, value, spot, fx),
+            ).lastrowid
+            db.execute("insert into market_state values(?,?)", (symbol, key))
+            return key
+
+        fx = quote(FX, 0, 7)
+        spot = quote(SPOT, 100, 2700)
+        quote(CNY, 100, 608, spot, fx)
+        quote(DOM, gap, 609)
+        now = start + gap
+        assert (snapshot(db, now)["spread"] is not None) is ok
+        row = paired_spread(db, DAY, now + 1)
+        assert bool(row) is ok
+        if ok:
+            assert row["gap"] == gap
+            db.execute("update quotes set received=? where id=?", (now + 30, fx))
+            assert not paired_spread(db, DAY, now + 1)
+            db.execute("update quotes set received=ts,fx_id=null")
+            assert not paired_spread(db, DAY, now + 1)
+
+
+def saved_case(db, at, **updates):
+    import json
+
+    inp = dict(
+        channel="银行", fee="1", step="1", quantity="2", side="buy", asset="gold"
+    )
+    case = dict(
+        as_of=at,
+        side="buy",
+        asset="gold",
+        title="加仓试算",
+        quantity="10",
+        unit="克",
+        target="610",
+        balances=dict(total="1500", plan="1500", batch="1500", available="1500"),
+        inputs=inp,
+        executable_quantity="2",
+        scenario=dict(quantity="2", price="600", gross="1200", cash="-1201"),
+        channel_quote=dict(ask="600", bid="599", at="2026-06-10 10:00:00"),
+    )
+    case.update(updates)
+    return db.execute(
+        """INSERT INTO decision_snapshots(trigger_key,digest,visible_at,ledger_version,
+        asset,side,inputs,result,automatic) VALUES('manual',?,?,0,'gold','buy',?,?,0)""",
+        (str(at), at, json.dumps(inp), json.dumps(case)),
+    ).lastrowid
+
+
+def test_decision_week_tracks_deferrals_and_only_valid_fills(c):
+    t = ts("2026-06-10", "10:00:00")
+    with connect(write=True) as db:
+        key = saved_case(db, t)
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,created,reason) VALUES(?,?,?)",
+            (key, t, "等待价格"),
+        )
+        buy = trade(db, "buy", "2026-06-10 11:00", "1", "601", "1")
+        store.finish(db)
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,created,trade_id,sequence) VALUES(?,?,?,1)",
+            (key, t + 3600, buy),
+        )
+    result = data(c)["decisions"]
+    assert result["reviewed"] == 1 and result["rows"][0]["status"] == "部分成交"
+    assert result["rows"][0]["actual"] == "602.00"
+    with connect(write=True) as db:
+        store.amend(db, buy)
+    row = data(c)["decisions"]["rows"][0]
+    assert (
+        row["status"] == "成交待核对"
+        and row["reasons"] == ["等待价格"]
+        and row["actual"] is None
+    )
+
+
+def test_snapshot_simulation_uses_subsequent_channel_quote_only(c):
+    t = ts("2026-06-10", "10:00:00")
+    path = API + "/decisions/simulate"
+    with connect(write=True) as db:
+        key = saved_case(db, t)
+
+        def quote(created, at, ask, bid):
+            db.execute(
+                """INSERT INTO channel_quotes(asset,channel,created,at,ask,bid,source)
+                      VALUES('gold','银行',?,?,?,?,'test')""",
+                (created, at, ask, bid),
+            )
+
+        quote(t, "2026-06-10 10:00:00", "600", "599")
+        quote(t + 864000, "2026-06-10 10:00:05", "450", "449")
+        quote(t + 60, "2026-06-10 10:01:00", "605", "604")
+    request = dict(decision_id=key, horizon=7, slippage=0)
+    r = c.post(path, json=request)
+    assert r.status_code == 200 and r.json()["state"] == "missing"
+    with connect(write=True) as db:
+        quote(t + 86400, "2026-06-11 10:00:00", "580", "579")
+        quote(t + 604800, "2026-06-17 10:00:00", "621", "620")
+    result = c.post(path, json=request).json()
+    assert result["state"] == "valid" and result["entry"] == "605"
+    assert result["decision"]["delta"] == "29.00" and result["hold"]["delta"] == "0.00"
+    assert result["decision"]["drawdown_pct"] > 0
+    assert c.post(path, json=request).json() == result
+    assert not c.get("/api/v2/transactions").json()["items"]
+
+
+def test_today_compares_only_complete_observation_groups(c, monkeypatch):
+    from app.collectors.markets import DOM, SPOT, FX, Tick
+    from app.market import ingest
+
+    at = ts(DAY, "10:00:00")
+
+    def collect(t, gold, spot, fx):
+        ingest(
+            [
+                Tick(symbol, price, t, "test")
+                for symbol, price in [(DOM, gold), (SPOT, spot), (FX, fx)]
+            ],
+            now=t,
+        )
+
+    collect(at, 615, 2700, 7)
+    collect(at + 60, 620, 2710, 7.01)
+    monkeypatch.setattr("app.api.today.time.time", lambda: at + 60)
+    d = c.get("/api/v2/today").json()["spread_change"]
+    assert d["previous"]["at"] == at and d["current"]["at"] == at + 60
+    assert d["delta"]["spot"] == 10 and d["delta"]["fx"] == pytest.approx(0.01)
+    assert d["delta"]["domestic"] == 5
+    assert d["delta"]["spread"] + d["delta"]["converted"] == pytest.approx(5)
+    with connect(write=True) as db:
+        db.execute("UPDATE quotes SET fx_id=NULL WHERE received=?", (at + 60,))
+    d = c.get("/api/v2/today").json()["spread_change"]
+    assert d["current"] is None and d["previous"]["at"] == at and d["delta"] is None
+
+
+def test_journal_marks_missing_evidence_and_counts_actual_resubmissions(c):
+    t = ts("2026-06-10", "10:00:00")
+    with connect(write=True) as db:
+        saved_case(db, t)
+        db.execute(
+            """INSERT INTO outbox(id,created,title,body,status,updated)
+                    VALUES(1,?,'a','b','sending',?)""",
+            (t, t),
+        )
+        db.execute(
+            "INSERT INTO alert_events(id,at,rule,message,notification) VALUES(1,?,'plan:1','购买条件',1)",
+            (t,),
+        )
+        for n, status in enumerate(["failed", "submitted", "submitted"], 1):
+            db.execute(
+                """INSERT INTO notification_attempts(notification,attempt,at,title,body,items,status)
+             VALUES(1,?,?,'a','b','[{"event_id":1,"batches":[1]}]',?)""",
+                (n, t + n, status),
+            )
+    d = data(c)["decisions"]
+    assert d["duplicates"] == 1 and d["triggers"] == 1
+    assert d["events"][0]["submissions"] == 2
+    assert d["rows"][0]["status"] == "条件失效" and d["reviewed"] == 0
+    assert c.get("/api/v2/markets").json()["latest_notice"]["status"] == "unknown"
+
+
+def test_forward_model_observations_split_rules_and_refuse_late_data(c):
+    import json
+    from app.analyzers.probability_model import forward_results
+
+    t = ts("2026-06-12", "10:00:00")
+    stop = t + 7 * 86400
+    with connect(write=True) as db:
+        for source in ("logistic_regression", "heuristic", "legacy"):
+            meta = dict(
+                probability_source=source,
+                probability_samples=72,
+                probability_version="v1",
+                probability_span=["2025-09-05", "2026-06-02"],
+                upside_probability=0.8,
+                probability_horizon_days=7,
+            )
+            db.execute(
+                """INSERT INTO domestic_analysis_signals(timestamp,signal_type,
+                    price_cny_per_gram,indicators,created_at) VALUES(?,'buy',620,?,?)""",
+                ("2026-06-12 10:00:00", json.dumps(meta), "2026-06-12 10:00:00"),
+            )
+        assert forward_results(db, t + 10)["models"][0]["pending"] == 1
+        db.execute(
+            """INSERT INTO quotes(symbol,ts,received,price,source,quality)
+            VALUES('Au99.99',?,?,600,'test','ok')""",
+            (stop, stop + 3600),
+        )
+        assert forward_results(db, stop + 4800)["models"][0]["missing"] == 1
+        db.execute(
+            """INSERT INTO quotes(symbol,ts,received,price,source,quality)
+            VALUES('Au99.99',?,?,650,'test','ok')""",
+            (stop + 1, stop + 1),
+        )
+        r = forward_results(db, stop + 600)
+        assert r["unverified"] == 1 and len(r["models"]) == 2
+        for m in r["models"]:
+            assert m["valid"] == 1 and m["brier"] == pytest.approx(0.04)
+            assert m["span"] == ["2025-09-05", "2026-06-02"] and m["samples"] == 72
+
+
+def test_relinked_correction_keeps_original_and_counts_current_once(c):
+    t = ts("2026-06-10", "10:00:00")
+    with connect(write=True) as db:
+        key = saved_case(db, t)
+        buy = trade(db, "buy", "2026-06-10 11:00", "2", "1200", "1")
+        store.finish(db)
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,created,trade_id,sequence) VALUES(?,?,?,1)",
+            (key, t + 3600, buy),
+        )
+        store.amend(
+            db,
+            buy,
+            normalize(
+                dict(
+                    kind="gold",
+                    side="buy",
+                    at="2026-06-10 11:00",
+                    quantity="2",
+                    amount="1190",
+                    fee="1",
+                )
+            ),
+        )
+        replacement = store.active(db)[0]["id"]
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,created,trade_id,sequence) VALUES(?,?,?,1)",
+            (key, t + 3700, replacement),
+        )
+    d = data(c)["decisions"]
+    assert d["fills"] == 1
+    row = d["rows"][0]
+    assert row["status"] == "已成交" and row["actual"] == "1191.00"
+    assert row["trades"] == [replacement] and row["invalid"] == [buy]

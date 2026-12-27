@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from app.ledger.schema import migrations
 from fastapi.testclient import TestClient
 
 from app.access import TOKEN
@@ -367,7 +368,7 @@ def test_v3_snapshot_and_plans_retained(tmp_path):
     with connect(path) as db:
         verify(db)
         assert (
-            db.execute("select max(version) from schema_migrations").fetchone()[0] == 5
+            db.execute("select max(version) from schema_migrations").fetchone()[0] == len(migrations()) + 1
         )
         assert db.execute("select name from plans").fetchone()[0] == "保留"
     files = list((tmp_path / "backups").glob("before-funds-*.db"))

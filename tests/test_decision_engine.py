@@ -17,7 +17,9 @@ def test_decision_core_blocks_position_under_falling_knife():
         "alignment": "bearish_aligned",
     }
 
-    decision = evaluate_decision_core(indicators, momentum=momentum, timeframe=timeframe)
+    decision = evaluate_decision_core(
+        indicators, momentum=momentum, timeframe=timeframe
+    )
 
     assert decision["regime"] == "risk_off_falling_knife"
     assert decision["entry_ready"] is False
@@ -41,7 +43,9 @@ def test_decision_core_promotes_confirmed_reversal():
         "alignment": "mixed",
     }
 
-    decision = evaluate_decision_core(indicators, momentum=momentum, timeframe=timeframe)
+    decision = evaluate_decision_core(
+        indicators, momentum=momentum, timeframe=timeframe
+    )
 
     assert decision["regime"] == "confirmed_reversal"
     assert decision["entry_ready"] is True
@@ -74,7 +78,9 @@ def test_decision_core_marks_tentative_reversal_for_weak_entry():
         "alignment": "mixed",
     }
 
-    decision = evaluate_decision_core(indicators, momentum=momentum, timeframe=timeframe)
+    decision = evaluate_decision_core(
+        indicators, momentum=momentum, timeframe=timeframe
+    )
 
     assert decision["entry_ready"] is False
     assert decision["entry_weak"] is True
@@ -98,8 +104,26 @@ def test_decision_core_exposes_probability_source():
         "alignment": "mixed",
     }
 
-    decision = evaluate_decision_core(indicators, momentum=momentum, timeframe=timeframe)
+    decision = evaluate_decision_core(
+        indicators, momentum=momentum, timeframe=timeframe
+    )
 
     assert decision["probability_source"] in {"heuristic", "logistic_regression"}
     assert "heuristic_upside_probability" in decision
     assert decision["probability_horizon_days"] == 7
+
+
+def test_signal_keeps_provenance_on_insufficient_model(monkeypatch):
+    from app.analyzers.signals import SignalDetector
+
+    monkeypatch.setattr(
+        "app.analyzers.probability_model._get_cached_model", lambda **kw: (None, 15)
+    )
+    result = SignalDetector._attach_unified_decision(
+        dict(momentum={"trend": "flat"}, timeframe={"alignment": "mixed"}),
+        dict(current_price=700),
+    )
+    assert result["probability_source"] == "heuristic"
+    assert result["probability_samples"] == 15
+    assert result["probability_horizon_days"] == 7
+    assert "60" in result["probability_reason"]

@@ -165,11 +165,11 @@ function updatePositionDecision(positionPayload, advicePayload) {
   }
 
   const quantity = Number(position.quantity_gram || 0);
-  const cost = Number(position.avg_cost_price);
+  const cost = position.avg_cost_price == null ? NaN : Number(position.avg_cost_price);
   const quantityText = Number.isFinite(quantity) ? `${quantity.toFixed(3)}g` : "--";
   const costText = Number.isFinite(cost) ? `成本 ${formatPrice(cost)}` : "成本未设置";
   statusEl.textContent = `${quantityText} · ${costText}`;
-  adviceEl.textContent = sellAdvice.action_label || "继续持有";
+  adviceEl.textContent = sellAdvice.action_label || "等待有效数据";
   const pnlText =
     sellAdvice.unrealized_pnl_pct == null
       ? ""
@@ -178,7 +178,7 @@ function updatePositionDecision(positionPayload, advicePayload) {
     Number(sellAdvice.suggested_sell_pct || 0) > 0
       ? `建议减仓 ${Number(sellAdvice.suggested_sell_pct)}% · `
       : "";
-  detailEl.textContent = `${pnlText}${sellPctText}${sellAdvice.reason || "当前未触发明确卖出条件。"}`;
+  detailEl.textContent = `${pnlText}${sellPctText}${sellAdvice.reason || "请核对成本和最新报价。"}`;
 }
 
 function simpleMovingAverage(values, windowSize) {
@@ -1951,6 +1951,7 @@ function updateSignalDebug(evaluation) {
   }
 
   if (!evaluation) {
+    if(getEl("score-origin"))getEl("score-origin").textContent="等待模型信息";
     entryStatusEl.textContent = "等待分析";
     confidenceEl.textContent = "--";
     dominantFactorEl.textContent = "等待分析";
@@ -1968,6 +1969,15 @@ function updateSignalDebug(evaluation) {
     return;
   }
 
+  const origin=getEl("score-origin");
+  if(origin){
+    const learned=evaluation.probability_source==="logistic_regression";
+    const score=evaluation.upside_probability;
+    const value=Number.isFinite(score)?(score*100).toFixed(1)+(learned?"%":" 分"):"—";
+    origin.textContent=(learned?"模型估计 ":"规则评分 ")+value+
+      " · "+(evaluation.probability_horizon_days??"—")+" 日 · 样本 "+(evaluation.probability_samples??"—")+
+      " · "+(evaluation.probability_reason||"来源信息不完整");
+  }
   const explainability = evaluation.explainability || {};
   entryStatusEl.textContent = evaluation.entry_ready
     ? "确认通过"

@@ -8,6 +8,7 @@ const element = (tag,text,cls) => {
   return node;
 };
 const labels={live:"更新中",stale:"停更",closed:"休市",missing:"等待报价",error:"采集失败",unavailable:"暂不可比",
+  filtered:"已过滤，未投递",partial:"仅部分批次已提交",
   pending:"待提交",sending:"提交中",submitted:"系统已接受",failed:"提交失败",unknown:"结果未知",expired:"已过期",denied:"权限被拒",
   quiet:"夜间静默",cooldown:"冷却中",send:"已触发",authorized:"已授权",ok:"成功"};
 const stamp=s=>s?new Date(s*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"暂无";
@@ -25,13 +26,13 @@ async function api(path,method="GET",data){
   if(!response.ok){
     if(response.status===401)throw Error("会话已过期，请从菜单栏重新打开");
     const err=await response.json().catch(()=>({}));
-    throw Error(err.detail?.[0]?.msg || "请求失败，请检查数值与服务状态");
+    throw Error(typeof err.detail==="string"?err.detail:err.detail?.[0]?.msg || "请求失败，请检查数值与服务状态");
   }
   return response.json();
 }
 function entry(box,title,subtitle) {
   const item=element("div",title,"entry");
-  item.append(element("p",subtitle));box.append(item);
+  item.append(element("p",subtitle));box.append(item);return item;
 }
 async function draw(){
   if(document.hidden || !latest)return;
@@ -128,6 +129,10 @@ function renderRuntime(s){
       "最近请求 "+stamp(f.last_poll)+"　·　最新有效报价 "+stamp(f.last_valid)+detail);
   }
   write("source-log-label",failures.length?"各行情源请求与故障　·　"+failures.join("，"):"各行情源请求与故障");
+  const gaps=el("sleep-gaps");
+  gaps.replaceChildren();
+  for(const g of info.sleep_gaps)entry(gaps,"睡眠期间是否越线未知",
+    (g.start?stamp(g.start):"睡眠开始时间未知")+" 至 "+stamp(g.end));
   const history=el("machine-events"), quotes=el("recovered");
   history.replaceChildren();quotes.replaceChildren();
   for(const row of info.events)entry(history,eventNames[row.kind]||row.kind,stamp(row.at));
@@ -222,8 +227,8 @@ async function refresh(){
     if(el("rules-body").dataset.last!==rules){showRules(s.rules);el("rules-body").dataset.last=rules;}
     const openYears = [...el("coverage").children].filter(v=>v.open).map(v=>v.dataset.year);
     for(const k of ["events","messages","coverage","sync"])el(k).replaceChildren();
-    for(const row of s.events)entry(el("events"),row.message,stamp(row.at)+" · "+(labels[row.status||row.reason]||row.reason)+(row.base?" · 基准 "+value(row.base)+" → "+value(row.price):"")+(row.source?" · "+row.source:""));
-    for(const row of s.messages)entry(el("messages"),row.title+" · "+labels[row.status],stamp(row.created)+" · "+row.body+(row.detail?" · "+row.detail:""));
+    for(const row of s.events)activity("event",row.id,row.message,stamp(row.at)+" · "+eventStatus(row)+(row.base?" · 基准 "+value(row.base)+" → "+value(row.price):"")+(row.source?" · "+row.source:""));
+    for(const row of s.messages)activity("notification",row.id,row.title+" · "+labels[row.status],stamp(row.created)+" · "+row.body+(row.detail?" · "+row.detail:""));
     if(!s.events.length)write("events","暂无触发记录");
     if(!s.messages.length)write("messages","暂无本机通知");
     write("health","最近备份 "+stamp(s.backup)+" · 近 24 小时已记录 "+s.gaps.length+" 段采集中断（最多展示 10 段）");
@@ -234,7 +239,7 @@ async function refresh(){
         element("p","已核休市 "+yr.holidays.length+" 个工作日 · 交易日缺口 "+(yr.missing.join("、")||"无")+" · 未核实 "+(yr.unchecked_weekdays.join("、")||"无")));
       el("coverage").append(detail);
     }
-    for(const g of s.gaps)entry(el("sync"),stamp(g.previous)+" — "+stamp(g.at),"采集中断");
+    for(const g of s.gaps)entry(el("sync"),stamp(g.previous)+" — "+stamp(g.at),"采集中断，期间是否越线未知");
     for(const u of s.sync)entry(el("sync"),u.key+" · "+(labels[u.status]||u.status),u.rows+" 条 · "+stamp(u.at)+(u.status==="ok"?"":" · "+u.detail));
     await draw();
   }catch(error){write("connection","连接异常 · "+error.message);}
@@ -275,3 +280,133 @@ document.addEventListener("visibilitychange",()=>document.hidden?suspend():resum
 window.addEventListener("pagehide",suspend);
 window.addEventListener("pageshow",resume);
 resume();
+
+const detailDialog=el("notification-detail");
+const query=new URLSearchParams(location.search);
+let selected, detailRequest=0;
+function activity(kind,id,title,subtitle) {
+  const button=element("button",title,"activity");
+  button.dataset[kind]=id;
+  button.append(element("small",subtitle));
+  button.onclick=()=>openDetail(kind,id);
+  el(kind==="event"?"events":"messages").append(button);
+}
+function link(parent,label,url) {
+  const a=element("a",label);a.href=url;parent.append(a);
+}
+function quoteText(q){
+  if(!q || q.price==null)return "暂无有效报价";
+  const fund=/^(fund|etf):/.test(q.symbol);
+  const unit=q.unit || (fund?"元/份":["GC","XAU/USD"].includes(q.symbol)?"美元/金衡盎司":"元/克");
+  const name=fund?q.symbol.split(":").slice(1).join(""):(q.contract||q.symbol);
+  return name+" "+(fund?value(q.price,q.day?4:3):value(q.price))+" "+unit;
+}
+function quoteLine(box,q){
+  box.append(element("strong",quoteText(q)));
+  if(q?.day)box.append(element("p",q.day+" 净值 · 第 "+q.revision+" 版"));
+  if(q?.ts)box.append(element("p",(q.day?"获知于 ":"")+stamp(q.known_at||q.ts)+" · "+q.source+" · 报价 #"+q.id));
+}
+function ruleText(spec){
+  const mode={below:"价格 ≤ ",above:"价格 ≥ ",down:"跌幅 ≥ ",up:"涨幅 ≥ ",abs:"波动 ≥ ",
+    rsi_high:"RSI ≥ ",rsi_low:"RSI ≤ "}[spec.mode];
+  if(!mode)return spec.mode==="signal"?"策略信号":"";
+  const percent=["up","down","abs"].includes(spec.mode), suffix=percent?"%":"";
+  return (percent?spec.minutes+" 分钟 ":"")+mode+spec.threshold+suffix+
+    (spec.major!=null?" · 重大 "+spec.major+suffix:"");
+}
+function eventStatus(row){
+  if(row.status!=="partial")return labels[row.status||row.reason]||"历史记录";
+  const spec=typeof row.condition==="string"?JSON.parse(row.condition):row.condition;
+  const matched=spec.batches.filter(b=>row.submitted_batches.includes(b.id));
+  return "部分投递 · 系统仅接受"+matched.map(b=>"第 "+b.ordinal+" 批").join("、");
+}
+function eventPanel(row){
+  const panel=element("section","","event-panel");
+  const spec=row.condition, current=row.current;
+  panel.append(element("h3","事件 #"+row.id+" · "+stamp(row.at)+
+    (spec.version!=null?" · 版本 "+spec.version:"")+" · "+eventStatus(row)));
+  const pair=element("div","","comparison"), past=element("div",""), now=element("div","");
+  pair.append(past,now);
+  const n=spec.batches?.length, hits=current.batches.filter(b=>b.match);
+  const original=n===2?"当时两批到价":n?"当时 "+n+" 批到价":"触发时";
+  const live=n && hits.length===1 && n>1?"现在仅第 "+hits[0].ordinal+" 批满足":
+    current.match==null?"现在暂不能判断":current.match?"现在仍满足":"现在不满足";
+  past.append(element("h3",original));now.append(element("h3",live));
+  quoteLine(past,row.quote);quoteLine(now,current.quote);
+  if(row.base)past.append(element("p","基准 "+quoteText(row.base)+" · "+stamp(row.base.ts)));
+  if(n){
+    for(const b of spec.batches)past.append(element("p","第 "+b.ordinal+" 批 · 目标 ≤ "+b.target));
+    for(const b of current.batches)now.append(element("p","第 "+b.ordinal+" 批 · "+
+      (b.reason || (b.match?"仍满足":"已高于目标价"))));
+  }else{
+    past.append(element("p",ruleText(spec)));
+    if(["up","down","abs"].includes(spec.mode)&&current.value!=null){
+      now.append(element("p","当前变化 "+value(current.value)+"%"));
+    }
+    if(current.reason)now.append(element("p",current.reason));
+  }
+  panel.append(pair,element("p","原文 · "+row.message));
+  if(row.missing.length)panel.append(element("p","历史记录缺少"+row.missing.join("、"),"caution"));
+  if(!row.missing.length){
+    const actions=element("div","","detail-actions");
+    if(spec.plan_id)link(actions,"查看计划、登记或关联成交","/ledger#plan-"+spec.plan_id);
+    link(actions,"核对渠道报价后试算或暂缓","/today?event="+row.id);
+    panel.append(actions);
+  }
+  el("event-details").append(panel);
+}
+function deliveryPanel(data){
+  const box=el("attempt-details"), job=data.notification;
+  if(!job){
+    box.append(element("p","本次未请求系统通知，事件已保留。"));return;
+  }
+  box.append(element("h3","通知 #"+job.id+" · "+job.title+" · "+labels[job.status]));
+  if(data.missing.length)box.append(element("p","历史记录缺少"+data.missing.join("、"),"caution"));
+  const batches=new Map();
+  for(const e of data.events)for(const b of e.condition.batches||[])batches.set(b.id,"第 "+b.ordinal+" 批");
+  const batch=id=>batches.get(id)||"批次 #"+id;
+  if(!data.attempts.length)entry(box,job.title,job.body);
+  for(const a of data.attempts){
+    const content=a.items?a.items.map(item=>"事件 #"+item.event_id+
+      (item.batches.length?"（"+item.batches.map(batch).join("、")+"）":"")).join(" · "):"历史记录缺少提交明细";
+    const line=entry(box,"第 "+a.attempt+" 次 · "+labels[a.status]+" · "+stamp(a.at),
+      (a.body||job.body)+(a.detail?" · "+a.detail:""));
+    if(content)line.append(element("p",content));
+  }
+  if(job.detail)box.append(element("p",job.detail));
+  for(const skip of data.filtered)box.append(element("p","未投递 · 事件 #"+skip.event_id+
+    (skip.batch_id?" · "+batch(skip.batch_id):"")+" · "+skip.reason,"caution"));
+  box.append(element("p","系统接受后，横幅显示仍取决于通知设置和专注模式。"));
+}
+async function openDetail(kind,id){
+  selected={kind,id};
+  const request=++detailRequest;
+  write("detail-title",(kind==="event"?"事件":"通知")+" #"+id);
+  write("detail-status","正在核对原始记录…");
+  el("event-details").replaceChildren();el("attempt-details").replaceChildren();
+  if(!detailDialog.open)detailDialog.showModal();
+  try{
+    const data=await api(kind+"s/"+id);
+    if(request!==detailRequest)return;
+    write("detail-status","核对时间 "+stamp(data.as_of)+" · 关闭详情不会改变持仓、预算或批次状态。");
+    for(const row of data.events)eventPanel(row);
+    deliveryPanel(data);
+  }catch(e){if(request===detailRequest)write("detail-status",e.message);}
+}
+el("close-detail").onclick=()=>detailDialog.close();
+el("refresh-detail").onclick=()=>openDetail(selected.kind,selected.id);
+detailDialog.onclose=()=>{
+  detailRequest++;
+  if(query.has("event")||query.has("notification"))history.replaceState(null,"","/monitor");
+};
+function validID(key){
+  const id=query.get(key);
+  return query.getAll(key).length===1 && /^[1-9][0-9]{0,18}$/.test(id) && BigInt(id)<2n**63n;
+}
+if(validID("notification"))void openDetail("notification",query.get("notification"));
+else if(validID("event"))void openDetail("event",query.get("event"));
+else if(query.has("legacy")){
+  const warning=el("legacy-alert");
+  warning.hidden=false;
+  if(validID("plan"))link(warning,"前往原计划","/ledger#plan-"+query.get("plan"));
+}

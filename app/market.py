@@ -49,6 +49,38 @@ def paired(left, right, now):
     )
 
 
+def comparable_spread(dom, spot, fx, converted, at):
+    """Compare only a conversion derived from these exact inputs, as known at at."""
+    for row, symbol in zip((dom, spot, fx, converted), (DOM, SPOT, FX, CNY)):
+        if (
+            not row
+            or row["symbol"] != symbol
+            or row["quality"] != "ok"
+            or row["received"] > at
+            or not 0 <= at - row["ts"] <= TTL[symbol]
+        ):
+            return None
+    times = (dom["ts"], spot["ts"], fx["ts"])
+    gap = max(times) - min(times)
+    if (
+        gap > SKEW
+        or converted["spot_id"] != spot["id"]
+        or converted["fx_id"] != fx["id"]
+        or converted["ts"] != max(spot["ts"], fx["ts"])
+    ):
+        return None
+    return dict(
+        domestic=dom["price"],
+        converted=converted["price"],
+        at=max(times),
+        gap=gap,
+        value=dom["price"] - converted["price"],
+        spot_id=spot["id"],
+        fx_id=fx["id"],
+        domestic_id=dom["id"],
+    )
+
+
 def accept(db, tick, now):
     old = current(db, tick.symbol)
     quality = "ok"
@@ -113,7 +145,13 @@ def project_domestic(db, q, converted):
     idx = db.execute(
         """INSERT INTO domestic_price_history(timestamp,price_cny_per_gram,source_count,created_at)
         VALUES(?,?,1,?)""",
-        (timestamp, q["price"], timestamp),
+        (
+            timestamp,
+            q["price"],
+            datetime.fromtimestamp(q["received"]).isoformat(
+                " ", timespec="microseconds"
+            ),
+        ),
     ).lastrowid
     rows = [
         (
@@ -178,10 +216,7 @@ def ingest(ticks, errors=None, now=None):
                 cn,
                 converted
                 if inputs_ok
-                and paired(cn, converted, now)
-                and converted["ts"] >= after
-                and paired(cn, spot, now)
-                and paired(cn, fx, now)
+                and comparable_spread(cn, spot, fx, converted, now) is not None
                 else None,
             )
         groups = {SPOT: [], DOM: [], FUT: []}
@@ -203,7 +238,9 @@ def ingest(ticks, errors=None, now=None):
             updated=list(changes),
             errors=errors or {},
             pid=os.getpid(),
-            native=json.dumps(native_meta(db)) if preference(db, "native") else "offline",
+            native=json.dumps(native_meta(db))
+            if preference(db, "native")
+            else "offline",
             interval=settings.collection_interval,
         )
         db.execute(
@@ -256,18 +293,22 @@ def snapshot(db, now=None, *, pulse=None):
     ):
         cny["state"] = "unavailable"
     spread = premium = None
-    if (
-        comparable(items[DOM], cny)
-        and comparable(items[DOM], items[SPOT])
-        and comparable(items[DOM], items[FX])
-    ):
-        spread = items[DOM]["price"] - cny["price"]
-        premium = 100 * spread / cny["price"]
+    if comparable(items[DOM], cny):
+        pair = comparable_spread(items[DOM], items[SPOT], items[FX], cny, now)
+        if pair:
+            spread = pair["value"]
+            premium = 100 * spread / cny["price"]
     last = db.execute(
-        "SELECT title,status,created FROM outbox ORDER BY id DESC LIMIT 1"
+        "SELECT id,title,status,created,updated FROM outbox ORDER BY id DESC LIMIT 1"
     ).fetchone()
+    notice = None
+    if last:
+        from app.monitoring.notifications import delivery_status
+
+        notice = dict(last)
+        notice["status"] = delivery_status(last["status"], notice.pop("updated"), now)
     return dict(
-        latest_notice=dict(last) if last else None,
+        latest_notice=notice,
         native=meta if connected else None,
         version=latest["id"] if latest else 0,
         at=latest["at"] if latest else None,

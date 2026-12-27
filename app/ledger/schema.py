@@ -29,23 +29,58 @@ def install(db):
     )
 
 
+def migrations():
+    from . import (
+        plan_schema,
+        fund_schema,
+        review_schema,
+        notification_schema,
+        channel_schema,
+        budget_schema,
+        decision_schema,
+    )
+
+    # The order and SQL of a published version must never change.
+    return (
+        ("ledger", DDL),
+        ("plans", plan_schema.DDL),
+        ("funds", fund_schema.DDL),
+        ("review", review_schema.DDL),
+        ("notifications", notification_schema.DDL),
+        ("channels", channel_schema.DDL),
+        ("budgets", budget_schema.DDL),
+        ("decisions", decision_schema.DDL),
+    )
+
+
+def checksum(ddl):
+    return hashlib.sha256("\n".join(ddl).encode()).hexdigest()
+
+
+def install_after(db, version):
+    for index, (_, ddl) in enumerate(migrations(), 2):
+        if index <= version:
+            continue
+        for sql in ddl:
+            db.execute(sql)
+        db.execute(
+            "INSERT INTO schema_migrations VALUES(?,?,?)",
+            (index, checksum(ddl), int(time.time())),
+        )
+
+
 def upgrade(path, digest):
     from app.local_store import connect, snapshot, verify
 
-    from . import plan_schema, fund_schema, review_schema
-
-    target = [
-        (1, digest),
-        (2, DIGEST),
-        (3, plan_schema.DIGEST),
-        (4, fund_schema.DIGEST),
-        (5, review_schema.DIGEST),
+    steps = migrations()
+    target = [(1, digest)] + [
+        (idx, checksum(ddl)) for idx, (_, ddl) in enumerate(steps, 2)
     ]
 
     def versions(db):
         return [
-            tuple(r)
-            for r in db.execute(
+            tuple(row)
+            for row in db.execute(
                 "SELECT version,checksum FROM schema_migrations ORDER BY version"
             )
         ]
@@ -54,20 +89,14 @@ def upgrade(path, digest):
         rows = versions(db)
     if rows == target:
         return
-    if rows not in (target[:1], target[:2], target[:3], target[:4]):
+    if not rows or rows != target[: len(rows)]:
         raise ValueError("工作库版本或校验信息不匹配，已停止升级")
-    step = {1: "ledger", 2: "plans", 3: "funds", 4: "review"}[len(rows)]
+    step = steps[len(rows) - 1][0]
     snapshot(path, path.parent / "backups" / f"before-{step}-{time.time_ns()}.db")
     with connect(path, write=True) as db:
         if versions(db) == target:
             return
         if versions(db) != rows:
             raise ValueError("迁移期间数据库版本发生变化")
-        if len(rows) == 1:
-            install(db)
-        if len(rows) < 3:
-            plan_schema.install(db)
-        if len(rows) < 4:
-            fund_schema.install(db)
-        review_schema.install(db)
+        install_after(db, len(rows))
         verify(db)

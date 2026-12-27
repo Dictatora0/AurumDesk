@@ -12,11 +12,11 @@
 <body>
 <header><div class="wrap line">
   <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-  <nav><a href="/ledger" aria-current="page">个人账本</a><a href="#funds">基金</a><a href="/monitor">行情监控</a><a href="/monitor#rules">提醒设置</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <nav><a href="/today">今日</a><a href="/ledger" aria-current="page">个人账本</a><a href="#funds">基金</a><a href="/monitor">行情监控</a><a href="/monitor#rules">提醒设置</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
   <small id="connection">正在读取本机账本</small>
 </div></header>
 <main class="wrap">
-  <div class="title line between"><h1>我的黄金</h1>
+  <div class="title line between"><h1>我的黄金</h1><a class="link" href="/today#budget">资金与回补 ↗</a>
     <div class="line actions"><button id="open-import">导入交易</button><button id="create" class="primary">＋ 记一笔</button></div>
   </div>
   <p id="feedback" role="status" hidden></p>
@@ -118,13 +118,14 @@
     <label>渠道<input name="channel" maxlength="80" placeholder="如银行" required></label>
     <label class="wide">预选批次<select name="batch_id"></select></label>
   </div>
-  <p>只记录已提交的申请。份额确认前不增加持仓、不扣减预算。这里的操作不会提交到交易平台。</p>
+  <p>只记录已提交的申请。份额确认前预留额度，暂不增加持仓。这里的操作不会提交到交易平台。</p>
   <p role="alert" class="error"></p>
   <div class="footer"><button type="button" class="close">取消</button><button type="submit" class="primary">登记申请</button></div>
 </form></dialog>
 <dialog id="receipt-modal"><form id="receipt">
   <div class="line between"><h2>确认申购份额</h2><button type="button" class="close">关闭</button></div>
   <p id="receipt-asset"></p>
+  <label id="receipt-match" hidden>已有同渠道成交，请核对<select id="match-choice"></select></label>
   <div class="fields">
     <label class="wide">确认时间 · 北京时间<input name="at" type="datetime-local" step="1" required></label>
     <label>实际份额（份）<input name="quantity" inputmode="decimal" required></label>
@@ -133,7 +134,7 @@
     <label>成交编号（选填）<input name="external_id" maxlength="80"></label>
   </div>
   <label class="choice" id="receipt-choice"><input name="link" type="checkbox" checked><span id="receipt-link"></span></label>
-  <p>根据平台确认单填写。保存后新增一笔买入，手续费不重复计入。若已导入该成交，请勿再次登记。</p>
+  <p>使用已有流水会释放预留，不重复记账。选择新建时请按平台确认单填写含费金额。</p>
   <p role="alert" class="error"></p>
   <div class="footer"><button type="button" class="close">取消</button><button type="submit" class="primary">确认入账</button></div>
 </form></dialog>
@@ -144,7 +145,7 @@
     <label class="wide">监控标的<select id="plan-asset"></select></label>
     <label>计划名称<input id="plan-name" maxlength="40" required></label>
     <label><span id="plan-price-label">初始参考价（元/克）</span><input id="plan-reference" inputmode="decimal" required></label>
-    <label>总预算（元，可留空）<input id="plan-budget" inputmode="decimal" placeholder="留空时手动完成"></label>
+    <label>各批合计（元，可留空）<input id="plan-budget" inputmode="decimal" placeholder="留空时手动完成"></label>
     <div class="plan-split">
       <label>批数<input type="number" id="plan-count" min="1" max="10" value="3"></label>
       <label>逐批降幅（%）<input id="plan-step" inputmode="decimal" value="2"></label>
@@ -176,7 +177,10 @@
     <label data-for="share">份额类别<input name="share" placeholder="如 A、C" maxlength="8"></label>
     <label data-for="item" class="wide">首饰编号或唯一名称<input name="item" maxlength="48" placeholder="如 手链 01"></label>
     <label data-for="physical">毛重（克）<input name="weight" inputmode="decimal"></label>
-    <label data-for="physical">纯度（%）<input name="purity" inputmode="decimal" placeholder="如 99.9"></label>
+    <label data-for="gold">投资金品种<select name="form"><option value="">未分配</option><option value="bank">银行积存金</option><option value="online">互联网黄金</option><option value="bar">金条</option><option value="coin">金币</option></select></label>
+    <label data-for="bullion">实物件数<input name="pieces" inputmode="numeric" required></label>
+    <label data-for="bullion">已含溢价（元）<input name="premium" inputmode="decimal"></label>
+    <label data-for="purity">纯度（%）<input name="purity" inputmode="decimal" placeholder="如 99.9"></label>
     <label><span id="qty-label">数量（克）</span><input name="quantity" inputmode="decimal" required></label>
     <label data-for="physical">已含工费（元）<input name="craft" inputmode="decimal" value="0"></label>
     <label data-for="deal">金额口径<select name="basis"><option value="gross">未含手续费</option><option value="net">已含手续费</option></select></label>

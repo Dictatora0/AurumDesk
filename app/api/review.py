@@ -5,8 +5,9 @@ import time
 from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
-from app.analyzers import review, simulation, weekly
+from app.analyzers import review, simulation, weekly, decision_review
 from app.collectors.markets import SH
+from app.analyzers.probability_model import forward_results
 from app.ledger.core import check
 from app.local_store import connect
 
@@ -47,8 +48,10 @@ def read(week: date | None = None):
         ]
         return dict(
             today=str(today),
+            decisions=decision_review.journal(db, start, end, now),
             market=weekly.market(db, start, end, now),
             personal=weekly.personal(db, start, end, now),
+            signals=forward_results(db, now),
             forecast=review.forecast(db, now),
             enabled=review.enabled(db),
             runs=runs,
@@ -83,3 +86,18 @@ def settings(change: Settings):
         if change.enabled:
             review.capture(db, int(time.time()))
     return dict(enabled=change.enabled)
+
+
+class DecisionReplay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision_id: int = Field(gt=0, lt=2**63)
+    horizon: Literal[7, 14, 28] = 7
+    slippage: int = Field(default=0, ge=0, le=500, strict=True)
+
+
+@router.post("/decisions/simulate")
+def compare_saved(q: DecisionReplay):
+    with connect() as db:
+        return decision_review.compare(
+            db, q.decision_id, q.horizon, q.slippage, int(time.time())
+        )

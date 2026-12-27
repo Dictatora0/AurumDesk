@@ -1,6 +1,7 @@
 """The native owner holds the capability. Web clients exchange one-use tickets."""
 
 import hmac
+import re
 import secrets
 import time
 from fastapi import Request
@@ -28,6 +29,34 @@ def valid(conn):
     return conn.headers.get("sec-fetch-site", "") not in ("cross-site", "same-site")
 
 
+def valid_id(value):
+    return bool(re.fullmatch(r"[1-9][0-9]{0,18}", value)) and int(value) < 2**63
+
+
+def ticket_target(params):
+    """Only literal local routes and canonical positive SQLite IDs enter the page."""
+
+    def identifier(key):
+        values = params.getlist(key)
+        if len(values) == 1 and valid_id(values[0]):
+            return values[0]
+
+    view = params.get("view")
+    if len(params.getlist("view")) != 1:
+        return "/monitor"
+    key = identifier("id")
+    if key and view in ("event", "notification"):
+        return f"/monitor?{view}={key}"
+    plan = identifier("plan")
+    if view == "ledger":
+        return f"/ledger#plan-{plan}" if plan else "/ledger"
+    if view == "legacy":
+        return "/monitor?legacy=1" + (f"&plan={plan}" if plan else "")
+    return {"today": "/today", "review": "/review", "funds": "/ledger#funds"}.get(
+        view, "/monitor"
+    )
+
+
 class LocalAccess:
     def __init__(self, app):
         self.app = app
@@ -53,15 +82,17 @@ class LocalAccess:
             response = HTMLResponse(
                 """<!doctype html><meta charset="utf-8"><title>AurumDesk</title>
                 <p>请从 AurumDesk 菜单栏打开看板。</p><script>
-                const params=new URLSearchParams(location.search);
-                const plan=params.get('plan');
-                const fragment=/^[1-9][0-9]{0,17}$/.test(plan)?'#plan-'+plan:'';
-                const target=params.get('view')==='review'?'/review':params.get('view')==='funds'?'/ledger#funds':params.get('view')==='ledger'?'/ledger'+fragment:'/monitor';
+                const target='%s';
                 const ticket=location.hash.slice(1); history.replaceState(null,'','/');
                 if(ticket) fetch('/session',{method:'POST',body:ticket})
                     .then(r=>{if(r.ok)location.replace(target)})
-                </script>""",
-                headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"},
+                </script>"""
+                % ticket_target(conn.query_params),
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "no-referrer",
+                },
             )
         elif path == "/session" and scope["method"] == "POST":
             data = await Request(scope, receive).body()
@@ -92,10 +123,11 @@ class LocalAccess:
 
             async def secure(message):
                 if message["type"] == "http.response.start":
-                    if path.startswith((
-                        "/api/v2/ledger", "/api/v2/imports", "/api/v2/transactions", "/api/v2/plans", "/api/v2/funds", "/api/v2/review"
-                    )):
-                        message["headers"].append((b"cache-control",b"no-store"))
+                    if path.startswith(("/api/v2/", "/native/")) or path in (
+                        "/today",
+                        "/monitor",
+                    ):
+                        message["headers"].append((b"cache-control", b"no-store"))
                     message["headers"].extend(
                         [
                             (b"x-frame-options", b"DENY"),

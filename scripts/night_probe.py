@@ -12,6 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.collectors.markets import SPOT, SH
 from app.local_store import SCHEMA
+from app.ledger.schema import install_after
 from app.monitoring.events import quiet_period, evaluate, dispatch
 from scripts.check_local import client
 
@@ -28,6 +29,7 @@ def exercise(call, clock=time.time, wait=time.sleep):
     with closing(sqlite3.connect(":memory:")) as db:
         db.row_factory = sqlite3.Row
         db.executescript(SCHEMA)
+        install_after(db, 1)
         db.executemany(
             "INSERT INTO preferences VALUES(?,?)",
             [(key, state[key]) for key in ("start", "end")],

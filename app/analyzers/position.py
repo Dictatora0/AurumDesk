@@ -114,8 +114,8 @@ def build_position_advice(
     if current is None or avg_cost is None or avg_cost <= 0:
         return {
             "has_position": True,
-            "action": "hold",
-            "action_label": "继续持有",
+            "action": "insufficient_data",
+            "action_label": "缺少可比数据",
             "suggested_sell_pct": 0,
             "unrealized_pnl_cny": None,
             "unrealized_pnl_pct": None,

@@ -31,3 +31,10 @@ def test_position_advice_recommends_hold_without_position():
     assert advice["action"] == "no_position"
     assert advice["action_label"] == "无持仓"
     assert advice["suggested_sell_pct"] == 0
+
+
+def test_unknown_cost_is_not_hold():
+    advice=build_position_advice(current_price=610,avg_cost_price=None,quantity_gram=1,
+                                  recommendation='观望',indicators={})
+    assert advice['action']=='insufficient_data'
+    assert advice['unrealized_pnl_cny'] is None

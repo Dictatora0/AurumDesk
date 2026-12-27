@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from app.ledger.schema import migrations
 from fastapi.testclient import TestClient
 
 from app.access import TOKEN
@@ -298,7 +299,7 @@ def test_v2_upgrade_is_idempotent_and_backed_up(tmp_path):
     with connect(path) as db:
         verify(db)
         assert (
-            db.execute("select max(version) from schema_migrations").fetchone()[0] == 5
+            db.execute("select max(version) from schema_migrations").fetchone()[0] == len(migrations()) + 1
         )
         assert db.execute("select count(*) from ledger_entries").fetchone()[0] == 1
         assert not db.execute("select * from plans").fetchall()

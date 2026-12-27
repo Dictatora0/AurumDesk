@@ -11,7 +11,7 @@
 <body>
 <header><div class="wrap line">
   <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-  <nav><a href="/ledger">个人账本</a><a href="/ledger#funds">基金</a><a href="/monitor">行情监控</a><a href="/review" aria-current="page">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <nav><a href="/today">今日</a><a href="/ledger">个人账本</a><a href="/ledger#funds">基金</a><a href="/monitor">行情监控</a><a href="/review" aria-current="page">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
   <small>本机数据 · 北京时间</small>
 </div></header>
 <main class="wrap">
@@ -63,6 +63,20 @@
         <div id="trades"></div>
       </article>
       <article class="sheet">
+        <div class="line between"><h2>本周判断与后续行动</h2><a href="/today">方案试算 ↗</a></div>
+        <p>按本周留存的判断追踪后续行动。实际金额仅统计当前有效且已关联的成交。</p>
+        <div class="stats" id="decision-stats"></div>
+        <div id="decision-week"></div>
+        <details id="compare-decisions"><summary>验证当时的方案</summary>
+        <p>按留存版本逐笔独立比较，采用同渠道下一笔可用报价，按评估日卖出价估值。回撤仅基于已有采样，结果不能合并为组合收益。</p>
+        <form class="line" id="compare-form">
+          <label>期限 <select id="compare-days"><option>7</option><option>14</option><option>28</option></select> 天</label>
+          <label>滑点（基点） <input type="number" min="0" max="500" value="0" id="compare-slip" required></label>
+          <button type="submit">比较本周方案</button>
+        </form>
+        <div id="compare-result"></div></details>
+      </article>
+      <article class="sheet">
         <h2>计划执行偏差</h2>
         <p>偏差为本周未含费成交额减去目标价对应金额，正数表示买得更贵。批次累计实付包含手续费，按当前关联关系回算。</p>
         <div id="deviations"></div>
@@ -94,6 +108,11 @@
       </article>
     </section>
     <section id="forecast" hidden>
+      <article class="sheet">
+        <h2>买入信号的样本外观察</h2>
+        <p>最近 800 条记录按模型版本分组，训练期与样本数取该版本最近一次留存值。只比较当时的判断和到期后 5 分钟内收到的有效报价。布里尔分数越低，概率与实际结果越接近。规则评分仅作对照。</p>
+        <div id="forward-models"></div>
+      </article>
       <article class="sheet">
         <div class="line between"><h2>实际留存的预测</h2><button id="toggle-capture"></button></div>
         <p id="capture-note"></p>

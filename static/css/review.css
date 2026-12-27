@@ -62,3 +62,10 @@ footer{padding-top:8px}
   .scroll{max-height:305px}
   header nav{font-size:12px}
 }
+
+.observation{padding:12px 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:5px 18px;justify-content:space-between;overflow-wrap:anywhere}
+.observation p{width:100%;margin:0}
+.observation a{font-weight:550}
+#compare-form{gap:12px;flex-wrap:wrap}
+#compare-slip{width:78px}
+#compare-result{overflow:auto;max-height:420px}

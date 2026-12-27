@@ -1,5 +1,7 @@
 # AurumDesk 金衡的 Mac 本地监控
 
+**适用于 1.6.0，工作库 v9。** 2026-12-27 更新。参阅[个人助手使用指南](personal.md)和[本轮验收记录](personal-acceptance.md)。下文旧版测试结果保留原日期。
+
 **行情监控仍在试运行，尚未通过正式启用验收。** 2026-12-26 在本机完成安装和初验。七项场景中的①至⑤和⑦已按相应方式验证。⑥仍缺部分实机记录。首次通知被拒，允许后已实测横幅及点击打开看板。七项场景全部通过后还要在外盘正常交易的夜晚完成一次实测。
 
 菜单栏的 **打开个人账本** 可登记期初、导入历史或逐笔记账，详见[个人账本使用说明](ledger.md)。选择 **黄金 ETF 与联接基金** 可查看[独立基金行情、提醒和申购](funds.md)。投资金和已接入的基金均支持[分批计划](plans.md)。选择 **周报与复盘** 可查看[个人周报、策略复盘与预测验证](review.md)。本版没有交易下单功能。
@@ -15,13 +17,13 @@
 3. 旧版路径安装好后，如新名称尚未被占用，可执行 `ln -s GoldPrice.app "$HOME/Applications/AurumDesk.app"`。这样可通过新名称启动同一份应用。后续升级请替换实际应用，保留链接。系统登录项列表可能仍显示 GoldPrice。
 4. 打开 AurumDesk，按升级前的偏好核对「登录时启动」和通知权限。从新菜单打开看板，确认原有记录可用。升级前的浏览器会话会失效。
 
-新旧版本共用 `local.goldprice.monitor`、`~/Library/Application Support/GoldPrice/` 和版本 5 工作库。请保留原目录，账本、计划和行情无需重新导入。已有脚本可继续使用 `GOLDPRICE_*` 环境变量。跨夜报告会将更名前后的测试通知都与正式提醒分开统计。
+新旧版本共用 `local.goldprice.monitor`、`~/Library/Application Support/GoldPrice/` 和原工作库路径。1.6 首次启动会将已知旧库升级到 v9，从 v5 直接升级的快照文件名为 `before-notifications-*.db`。旧包只可搭配升级前的工作库。请保留原目录，账本、计划和行情无需重新导入。已有脚本可继续使用 `GOLDPRICE_*` 环境变量。跨夜报告会将更名前后的测试通知都与正式提醒分开统计。
 
 ## 从菜单栏开始
 
-1. 打开 `~/Applications/AurumDesk.app`。菜单栏显示 Au99.99，数字旁的圆点表示目前没有可用于判断的实时国内价。展开查看来源状态、最近一次通知的提交结果和其他品种。
+1. 打开 `~/Applications/AurumDesk.app`。菜单栏主价默认显示 Au99.99，可切换国际现货。选择 **今日** 打开组合概览。数字旁的圆点表示目前当前主价缺少可用于判断的有效报价。展开查看来源状态、最近一次通知的提交结果和其他品种。
 2. 选择 **打开行情看板**。行情监控页可以切换官方日线和分时，提醒设置页可以添加、暂停、编辑、删除规则或修改静默时段。活动记录页可以查触发依据、投递、旧版报价、采集中断和备份。关闭网页不影响采集。
-3. 选择 **通知设置**，在系统设置的「通知 → AurumDesk」打开「允许通知」，再选 **测试本机通知**。核对横幅、点击后能否进入看板以及活动记录中的状态。检查专注模式和横幅设置。显示「系统已接受」只能证明请求被接收，无法证明横幅已展示或已阅读。
+3. 选择 **通知设置**，在系统设置的「通知 → AurumDesk」打开「允许通知」，再选 **测试本机通知**。核对横幅、点击后能否进入对应详情以及活动记录中的状态。检查专注模式和横幅设置。显示「系统已接受」只能证明请求被接收，无法证明横幅已展示或已阅读。
 4. **登录时启动** 已在这台 Mac 上注册，可在菜单中关闭。**接电时夜间持续监控** 默认关闭。打开后仅在接电、静默时段内且后台可用时阻止闲置睡眠，允许熄屏。拔电、结束时段、关闭开关或退出时释放。合盖、手动睡眠、断网、关机仍可能漏采。选择 **退出 AurumDesk** 会停止它启动的服务。
 
 服务只监听本机回环地址，默认端口 8000，被占用时另选端口。菜单栏用 60 秒内有效的一次性凭据建立最长 24 小时的浏览器会话。会话失效或服务重启后请重新从菜单进入。请勿分享入口链接、`monitor.instance`、个人数据库或备份。所有通知通过本机应用处理。获取公开行情需要联网。
@@ -87,7 +89,7 @@
 ### 恢复演练
 
 1. 从菜单退出，确认后台已停止。先将当前库另存到一个全新路径，保留迁移后新增的规则、报价、投递记录与个人流水。禁止直接覆盖仍在使用的数据库。
-2. 用以下示例在新目录恢复一份备份。命令在仓库根目录、项目 Python 环境内运行。示例选择最近的迁移前备份，演练当前版本的恢复可改用最近的工作库备份。
+2. 用以下示例在新目录恢复一份备份。命令在仓库根目录、项目 Python 环境内运行。示例选择最近的 v5 升级前备份，演练当前版本的恢复可改用最近的工作库备份。
 
 ```bash
 python - <<'PY'
@@ -98,15 +100,16 @@ from app.local_store import connect, snapshot, verify
 home = Path.home() / "Library/Application Support/GoldPrice"
 folder = Path(mkdtemp(dir=home, prefix="restore-"))
 snapshot(home / "monitor.db", folder / "before-restore.db")
-source = max((home / "backups").glob("before-v1-*.db"), key=lambda p: p.stat().st_mtime)
+source = max((home / "backups").glob("before-notifications-*.db"), key=lambda p: p.stat().st_mtime)
 snapshot(source, folder / "copy.db")
 with connect(folder / "copy.db") as db:
     verify(db)
-    print(folder, db.execute("SELECT count(*) FROM price_history").fetchone()[0])
+    print(folder, db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0],
+          db.execute("SELECT count(*) FROM ledger_entries WHERE state='active'").fetchone()[0])
 PY
 ```
 
-3. 对照原库与另存的工作库核对记录数、时间范围和新增数据。旧快照用旧版读取，或指定 `GOLDPRICE_LEGACY` 为副本、`GOLDPRICE_HOME` 为一个新的空目录，运行 `python scripts/prepare_local.py` 演练迁移。已有工作库时该脚本拒绝覆盖。确认增量已保全后，才在停机状态切换验证好的工作库，并保留原件。
+3. 对照原库与另存的工作库核对记录数、时间范围和新增数据。带版本记录的快照请用匹配版本读取。仅对 v1 之前的原始行情库指定 `GOLDPRICE_LEGACY` 为副本、`GOLDPRICE_HOME` 为一个新的空目录，运行 `python scripts/prepare_local.py` 演练迁移。已有工作库时该脚本拒绝覆盖。确认增量已保全后，才在停机状态切换验证好的工作库，并保留原件。
 
 ## 第一轮验收记录
 
@@ -160,6 +163,7 @@ python3.12 -m venv .venv-monitor
 source .venv-monitor/bin/activate
 python -m pip install -r requirements.txt -r requirements-dev.txt pyinstaller==6.22.3 playwright
 python -m pytest -q
+python scripts/check_personal.py
 mkdir -p tmp
 xcrun swiftc -parse-as-library macos/AurumDesk/MonitoringPolicy.swift macos/Tests/MonitoringPolicyTests.swift -o tmp/check-mac
 tmp/check-mac

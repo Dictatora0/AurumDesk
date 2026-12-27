@@ -45,7 +45,11 @@ def _extract_features_from_payload(indicators: Dict) -> list[float]:
     confirmation_flags = indicators.get("confirmation_flags", []) or []
     risk_flags = indicators.get("risk_flags", []) or []
     momentum = indicators.get("momentum", {}) or {}
-    timeframe = indicators.get("timeframe_analysis", {}) or indicators.get("timeframe", {}) or {}
+    timeframe = (
+        indicators.get("timeframe_analysis", {})
+        or indicators.get("timeframe", {})
+        or {}
+    )
 
     return [
         len(setup_flags),
@@ -65,7 +69,9 @@ def _build_training_samples(
     *,
     horizon_days: int = DEFAULT_PROBABILITY_HORIZON_DAYS,
     max_signals: int = 800,
+    dates=None,
 ) -> tuple[list[list[float]], list[int]]:
+    known_at = datetime.now()
     with get_db_session(read_only=True) as session:
         signals = (
             session.query(
@@ -73,7 +79,11 @@ def _build_training_samples(
                 AnalysisSignal.price_cny_per_gram,
                 AnalysisSignal.indicators,
             )
-            .filter(AnalysisSignal.signal_type == "buy")
+            .filter(
+                AnalysisSignal.signal_type == "buy",
+                AnalysisSignal.created_at <= known_at,
+                AnalysisSignal.timestamp <= known_at - timedelta(days=horizon_days),
+            )
             .order_by(AnalysisSignal.timestamp.desc())
             .limit(max_signals)
             .all()
@@ -85,7 +95,11 @@ def _build_training_samples(
         min_target = signals[0][0] + timedelta(days=horizon_days)
         price_rows = (
             session.query(PriceHistory.timestamp, PriceHistory.price_cny_per_gram)
-            .filter(PriceHistory.timestamp >= min_target)
+            .filter(
+                PriceHistory.timestamp >= min_target,
+                PriceHistory.timestamp <= known_at,
+                PriceHistory.created_at <= known_at,
+            )
             .order_by(PriceHistory.timestamp.asc())
             .all()
         )
@@ -100,11 +114,14 @@ def _build_training_samples(
     labels: list[int] = []
 
     for signal_timestamp, signal_price, indicators_raw in signals:
-        if signal_price is None:
+        if not signal_price or signal_price < 0:
             continue
         target_time = signal_timestamp + timedelta(days=horizon_days)
         idx = bisect.bisect_left(price_timestamps, target_time)
-        if idx >= len(price_values) or price_timestamps[idx].date() != target_time.date():
+        if (
+            idx >= len(price_values)
+            or price_timestamps[idx].date() != target_time.date()
+        ):
             continue
 
         future_price = price_values[idx]
@@ -121,9 +138,13 @@ def _build_training_samples(
             except json.JSONDecodeError:
                 indicators = {}
 
-        feature_row = _extract_features_from_payload(indicators if isinstance(indicators, dict) else {})
+        feature_row = _extract_features_from_payload(
+            indicators if isinstance(indicators, dict) else {}
+        )
         features.append(feature_row)
         labels.append(label)
+        if dates is not None:
+            dates.append(str(signal_timestamp.date()))
 
     return features, labels
 
@@ -131,7 +152,9 @@ def _build_training_samples(
 def _train_logistic_model(
     *, horizon_days: int = DEFAULT_PROBABILITY_HORIZON_DAYS
 ) -> tuple[Optional[LogisticRegression], int]:
-    features, labels = _build_training_samples(horizon_days=horizon_days)
+    dates = []
+    features, labels = _build_training_samples(horizon_days=horizon_days, dates=dates)
+    _MODEL_CACHE["span"] = [dates[0], dates[-1]] if dates else None
     if len(features) < 60:
         return None, len(features)
     if len(set(labels)) < 2:
@@ -151,7 +174,11 @@ def _train_logistic_model(
 
 def _get_latest_signal_timestamp() -> Optional[datetime]:
     with get_db_session(read_only=True) as session:
-        latest = session.query(AnalysisSignal.timestamp).order_by(AnalysisSignal.timestamp.desc()).first()
+        latest = (
+            session.query(AnalysisSignal.timestamp)
+            .order_by(AnalysisSignal.timestamp.desc())
+            .first()
+        )
     return latest[0] if latest else None
 
 
@@ -202,3 +229,79 @@ def predict_upside_probability(
         return fallback_probability, "heuristic", sample_count, horizon_days
 
     return probability, "logistic_regression", sample_count, horizon_days
+
+
+def training_span(samples):
+    """Return the dates observed by this prediction, even after a cache refresh."""
+    if samples and _MODEL_CACHE.get("samples") == samples:
+        return _MODEL_CACHE.get("span")
+    return None
+
+
+def forward_results(db, now):
+    """Score only versioned observations and punctual, subsequently received gold quotes."""
+    from app.collectors.markets import DOM, SH
+
+    groups = {}
+    skipped = 0
+    for row in db.execute("""SELECT timestamp,created_at,price_cny_per_gram,indicators
+        FROM domestic_analysis_signals WHERE signal_type='buy' ORDER BY timestamp DESC,id DESC LIMIT 800"""):
+        try:
+            meta = json.loads(row["indicators"])
+            source = meta["probability_source"]
+            version = meta["probability_version"]
+            horizon = int(meta["probability_horizon_days"])
+            probability = float(meta["upside_probability"])
+            seen = int(
+                meta.get("probability_observed")
+                or datetime.fromisoformat(row["created_at"])
+                .replace(tzinfo=SH)
+                .timestamp()
+            )
+            if (
+                source not in ("logistic_regression", "heuristic")
+                or not isinstance(version, str)
+                or not version
+                or not 1 <= horizon <= 365
+                or not 0 <= probability <= 1
+                or seen > now
+                or seen < 0
+            ):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, OverflowError):
+            skipped += 1
+            continue
+        group = groups.setdefault(
+            (source, version, horizon),
+            dict(
+                source=source,
+                version=version,
+                samples=meta.get("probability_samples"),
+                span=meta.get("probability_span"),
+                horizon=horizon,
+                reason=meta.get("probability_reason"),
+                valid=0,
+                pending=0,
+                missing=0,
+                sum=0,
+            ),
+        )
+        target = seen + horizon * 86400
+        if now < target + 300:
+            group["pending"] += 1
+            continue
+        tick = db.execute(
+            """SELECT price FROM quotes WHERE symbol=? AND quality='ok' AND contract=''
+            AND ts BETWEEN ? AND ? AND received BETWEEN ts AND ? ORDER BY ts,id LIMIT 1""",
+            (DOM, target, target + 300, target + 300),
+        ).fetchone()
+        if not tick:
+            group["missing"] += 1
+            continue
+        outcome = int(tick[0] > row["price_cny_per_gram"])
+        group["valid"] += 1
+        group["sum"] += (probability - outcome) ** 2
+    for g in groups.values():
+        total = g.pop("sum")
+        g["brier"] = round(total / g["valid"], 6) if g["valid"] else None
+    return dict(models=list(groups.values()), unverified=skipped)

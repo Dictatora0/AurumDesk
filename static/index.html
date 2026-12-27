@@ -16,7 +16,7 @@
     <main class="shell gui-app gui-shell">
       <header class="mast gui-topbar reveal" style="--delay: 0ms">
         <div class="mast-copy">
-          <a href="/monitor" class="mast-kicker gui-kicker">← 返回行情监控</a>
+          <a href="/monitor" class="mast-kicker gui-kicker">← 返回行情监控</a>　<a class="mast-kicker gui-kicker" href="/today">今日</a>
           <h1>黄金价格监控与买入信号</h1>
           <p class="mast-subtitle">多源价格校验 · 技术结构追踪 · 执行参数可视化</p>
         </div>
@@ -248,7 +248,7 @@
               </div>
             </div>
             <div class="debug-block gui-debug-block">
-              <p class="label">策略执行参数</p>
+              <p class="label">策略执行参数</p><p id="score-origin">等待模型信息</p>
               <div class="debug-meta debug-decision-grid">
                 <div class="debug-meta-item">
                   <p class="label">Regime</p>
@@ -259,7 +259,7 @@
                   <p id="debug-expected-return">--</p>
                 </div>
                 <div class="debug-meta-item">
-                  <p class="label">建议仓位</p>
+                  <p class="label">行情参考比例（未计个人预算）</p>
                   <p id="debug-position-size">--</p>
                 </div>
               </div>

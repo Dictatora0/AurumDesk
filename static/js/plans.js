@@ -101,7 +101,7 @@ function initPlans(){
     const note=el("p",null,"plan-note");
     note.append(document.createTextNode("仅监控有效 Au99.99 报价。到价后需先回到目标上方，再次跌到目标才会重报。"));
     if(fund)note.textContent=!fund.enabled?"该标的已暂停采集，请在基金详情中恢复。":
-      fund.share?"仅依据新公布的单位净值提醒，修订和补录不重报。申购确认前不扣预算。":"仅用交易时段内有效的场内报价触发。收盘参考不触发提醒。";
+      fund.share?"仅依据新公布的单位净值提醒，修订和补录不重报。申购待确认时预留额度，确认后改按实付计算。":"仅用交易时段内有效的场内报价触发。收盘参考不触发提醒。";
     else if(!data.benchmark?.live)note.prepend("暂无实时国内价，保留上次状态。");
     const activity=el("a","查看提醒记录 ↗");
     activity.href="/monitor#log";

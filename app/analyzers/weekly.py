@@ -1,6 +1,5 @@
 """Retrospective Beijing weeks. Recompute from the corrected journal, never current balances."""
 
-import json
 from datetime import datetime, timedelta, date
 from decimal import Decimal as D, localcontext
 
@@ -17,28 +16,70 @@ def midnight(d):
     return int(datetime.combine(d, datetime.min.time(), SH).timestamp())
 
 
-def paired_spread(db, start, stop):
-    # Keep only the latest simultaneous domestic/conversion pair. Stale closes
-    # must not be compared against overnight FX ticks.
+def recent_pairs(db, begin, stop):
+    """Keep only the last two completed observations, grouped by receipt second."""
+    from itertools import groupby
+    from collections import deque
+    from app.market import comparable_spread
+    from app.collectors.markets import FX, SPOT, SKEW
+
     last = {}
-    result = None
-    for row in db.execute(
-        """SELECT symbol,ts,price FROM quotes WHERE symbol IN (?,?)
-          AND ts>=? AND ts<? AND received<? AND quality='ok' ORDER BY ts,id""",
-        (DOM, CNY, midnight(start), stop, stop),
-    ):
-        last[row["symbol"]] = row
-        if len(last) == 2:
-            a, b = last[DOM], last[CNY]
-            if abs(a["ts"] - b["ts"]) <= 120:
-                result = dict(
-                    domestic=a["price"],
-                    converted=b["price"],
-                    at=row["ts"],
-                    gap=abs(a["ts"] - b["ts"]),
-                    value=round(a["price"] - b["price"], 4),
+    pairs = deque(maxlen=2)
+    rows = db.execute(
+        """SELECT * FROM quotes WHERE symbol IN (?,?,?,?)
+          AND ts>=? AND ts<? AND received<? AND quality='ok' ORDER BY received,id""",
+        (DOM, CNY, SPOT, FX, begin - SKEW, stop, stop),
+    )
+    for received, group in groupby(rows, key=lambda r: r["received"]):
+        batch = {row["symbol"]: row for row in group}
+        last.update(batch)
+        if not (DOM in batch or CNY in batch) or len(last) != 4:
+            continue
+        if min(last[DOM]["ts"], last[CNY]["ts"]) < begin:
+            continue
+        pair = comparable_spread(last[DOM], last[SPOT], last[FX], last[CNY], received)
+        if pair:
+            pairs.append(
+                dict(
+                    pair,
+                    spot=last[SPOT]["price"],
+                    fx=last[FX]["price"],
+                    received=received,
                 )
-    return result
+            )
+    return pairs
+
+
+def paired_spread(db, start, stop):
+    pairs = recent_pairs(db, midnight(start), stop)
+    return dict(pairs[-1], value=round(pairs[-1]["value"], 4)) if pairs else None
+
+
+def spread_change(db, markets, now):
+    from app.collectors.markets import FX, SPOT
+
+    items = markets["items"]
+    anchor = items[DOM].get("ts", now)
+    pairs = recent_pairs(db, anchor - 3600, min(now + 1, anchor + 121))
+    current = previous = delta = None
+    if (
+        pairs
+        and markets["spread"] is not None
+        and all(
+            pairs[-1][field] == items[key].get("id")
+            for key, field in ((DOM, "domestic_id"), (SPOT, "spot_id"), (FX, "fx_id"))
+        )
+    ):
+        current = pairs.pop()
+    if pairs:
+        previous = pairs.pop()
+    if previous and current:
+        delta = {
+            key: current[key] - previous[key]
+            for key in ("spot", "fx", "domestic", "converted")
+        }
+        delta["spread"] = current["value"] - previous["value"]
+    return dict(current=current, previous=previous, delta=delta)
 
 
 def historical_coverage(db, end):
@@ -109,40 +150,9 @@ def market(db, start, end, now):
 
 
 def mark(db, h, end, stop):
-    key = h.asset["key"]
-    if h.asset["kind"] in ("gold", "jewelry"):
-        row = db.execute(
-            "SELECT day,close FROM daily_bars WHERE day<=? ORDER BY day DESC LIMIT 1",
-            (str(end),),
-        ).fetchone()
-        source = "上金所收盘"
-    else:
-        manual = db.execute(
-            "SELECT data FROM ledger_quotes WHERE asset=? AND revoked IS NULL AND at<? ORDER BY at DESC,id DESC LIMIT 1",
-            (key, str(end + ONE)),
-        ).fetchone()
-        if manual:
-            q = json.loads(manual[0])
-            return q["price"], q["at"][:10], "手动"
-        if h.asset["kind"] == "fund":
-            row = db.execute(
-                """SELECT day,price FROM fund_nav_versions WHERE asset=? AND day<=?
-                AND known_at<? AND received<? ORDER BY day DESC,revision DESC LIMIT 1""",
-                (key, str(end), stop, stop),
-            ).fetchone()
-            source = "单位净值"
-        else:
-            row = db.execute(
-                """SELECT ts,price FROM quotes WHERE symbol=? AND ts<? AND received<?
-                AND quality IN ('ok','close') ORDER BY ts DESC,id DESC LIMIT 1""",
-                (key, stop, stop),
-            ).fetchone()
-            source = "场内价"
-            if row:
-                row = (str(datetime.fromtimestamp(row[0], SH).date()), row[1])
-    if row and (end - date.fromisoformat(row[0])).days <= 7:
-        return str(row[1]), row[0], source
-    return None, None, None
+    from app.ledger.performance import historical_price
+
+    return historical_price(db, h.asset["key"], end, stop)
 
 
 def plans(db, entries, start):

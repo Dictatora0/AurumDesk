@@ -1,7 +1,7 @@
 """Keep an audit trail of Mac transitions without recording network identifiers."""
 
-from typing import Literal
 import json
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,18 +31,23 @@ class MacEvent(BaseModel):
     ]
 
 
-def cutover(db, at):
+def cutover(db, at, *, pulse=None):
     """A post-resume quote must have an upstream timestamp at or after the transition."""
     if at <= int(preference(db, "live_after", "0")):
         return
     db.execute("INSERT OR REPLACE INTO preferences VALUES('live_after',?)", (str(at),))
-    # Exclude manual tests and the morning summary. Never mark a new attempt as submitted.
-    db.execute(
-        """UPDATE outbox SET status='expired',updated=?,detail='恢复前的行情提醒，已停止投递'
-        WHERE status='pending' AND id IN (SELECT e.notification FROM alert_events e
-        JOIN quotes q ON e.quote_id=q.id WHERE q.ts<? AND e.notification IS NOT NULL)""",
-        (at, at),
-    )
+    from .notifications import recheck_conversions, render_pending, repair_conversions
+
+    repair_conversions(db, at)
+    recheck_conversions(db, at, pulse)
+
+    # Revalidate each event. One bad conversion must not cancel an independent
+    # spot alert in the same job. Never alter a submitted or in-flight attempt.
+    for job in db.execute(
+        """SELECT * FROM outbox o WHERE o.status='pending'
+           AND EXISTS (SELECT 1 FROM alert_events WHERE notification=o.id)"""
+    ).fetchall():
+        render_pending(db, job)
 
 
 # The service has one native owner. Keep just its last committed pulse in
@@ -80,7 +85,7 @@ def heartbeat(db, meta, events):
             row = {**event, "at": min(event["at"], meta["at"])}
             log.append(row)
             if row["kind"] in ("wake", "reconnected"):
-                cutover(db, row["at"])
+                cutover(db, row["at"], pulse=meta)
                 recovered = True
         db.execute(
             "INSERT OR REPLACE INTO preferences VALUES('mac_events',?)",
@@ -91,10 +96,10 @@ def heartbeat(db, meta, events):
         and meta.get("network") == "online"
         and not recovered
     ):
-        cutover(db, meta["at"])
+        cutover(db, meta["at"], pulse=meta)
         recovered = True
     if meta.get("network") == "offline" and old.get("network") != "offline":
-        cutover(db, meta["at"])
+        cutover(db, meta["at"], pulse=meta)
     elapsed = meta["at"] - old.get("at", 0)
     if events or not 0 <= elapsed < 60 or {**old, "at": meta["at"]} != meta:
         db.execute(
@@ -165,8 +170,19 @@ def runtime(db, state, now):
     after = int(preference(db, "live_after", "0"))
     events = json.loads(preference(db, "mac_events", "[]"))
     feeds = json.loads(preference(db, "feed_status", "{}"))
+    sleep_gaps = []
+    asleep = None
+    for event in events:
+        if event["kind"] == "sleep":
+            asleep = event["at"]
+        elif event["kind"] == "start":
+            asleep = None
+        elif event["kind"] == "wake":
+            sleep_gaps.append(dict(start=asleep, end=event["at"], crossed=None))
+            asleep = None
     return dict(
         checks=checks,
+        sleep_gaps=list(reversed(sleep_gaps[-10:])),
         events=[dict(at=e["at"], kind=e["kind"]) for e in reversed(events[-30:])],
         after=after or None,
         feeds=feeds,

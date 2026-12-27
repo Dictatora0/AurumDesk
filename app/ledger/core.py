@@ -12,7 +12,7 @@ KINDS = {"gold": "投资金", "jewelry": "首饰", "etf": "黄金 ETF", "fund": 
 UNITS = {"gold": "克", "jewelry": "件", "etf": "份", "fund": "份"}
 SIDES = {"buy": "买入", "sell": "卖出", "opening": "期初"}
 FIELDS = set(
-    "kind side at quantity amount unit_price channel external_id fee basis code share item weight purity craft note unit".split()
+    "kind side at quantity amount unit_price channel external_id fee basis code share item weight purity craft note unit form pieces premium".split()
 )
 
 
@@ -42,7 +42,14 @@ def text(value, limit=80):
 def number(value, label, places=8, zero=False):
     raw = text(value)
     check(
-        re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1," + str(places) + "})?", raw),
+        re.fullmatch(
+            (
+                r"[0-9]{1,12}(?:\.[0-9]{1," + str(places) + "})?"
+                if places
+                else r"[0-9]{1,12}"
+            ),
+            raw,
+        ),
         f"{label}格式不正确，最多 {places} 位小数",
     )
     x = D(raw)
@@ -157,6 +164,23 @@ def normalize(raw):
             key=f"{kind}:{code}:{share}",
             name=f"{KINDS[kind]} {code} {share}".strip(),
         )
+    elif kind == "gold":
+        form = text(raw.get("form"))
+        check(form in {"", "bank", "online", "bar", "coin"}, "投资金品种无效")
+        if form:
+            entry["form"] = form
+        if form in {"bar", "coin"}:
+            pieces = number(raw.get("pieces"), "件数", 0)
+            purity = number(raw.get("purity"), "纯度百分比", 6)
+            check(purity <= 100, "纯度不能超过 100%")
+            entry.update(pieces=plain(pieces), purity=plain(purity))
+            if text(raw.get("premium")):
+                entry["premium"] = money(
+                    number(raw["premium"], "含在总额内的溢价", 2, True)
+                )
+                check(
+                    amount is None or D(entry["premium"]) <= amount, "溢价不能高于总额"
+                )
     elif kind == "jewelry":
         item = text(raw.get("item"), 48)
         check(q == 1 and item, "首饰须按单件录入并填写唯一编号")

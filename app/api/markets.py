@@ -4,6 +4,7 @@ import time
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Body
+from app.access import valid_id
 from app.monitoring.recovery import (
     MacEvent,
     heartbeat,
@@ -16,7 +17,15 @@ from pydantic import BaseModel, Field, model_validator
 from app.collectors.markets import DOM, CNY, FUT, SPOT, UNITS
 from app.local_store import connect, preference
 from app.market import snapshot
-from app.monitoring.events import TEST_NOTIFICATION_TITLE, queue, claim, acknowledge, measure
+from app.monitoring.events import (
+    TEST_NOTIFICATION_TITLE,
+    queue,
+    claim,
+    acknowledge,
+    measure,
+)
+from app.monitoring.notifications import menu_tasks, trim_pending
+from app.monitoring.notification_detail import annotate_events, delivery_record, detail
 from app.official import coverage, series
 from config import settings
 
@@ -103,7 +112,8 @@ def legacy(offset: int = Query(0, ge=0)):
 def monitor():
     with connect() as db:
         result = snapshot(db)
-        result["runtime"] = runtime(db, result, int(time.time()))
+        now = int(time.time())
+        result["runtime"] = runtime(db, result, now)
         result["rules"] = [
             dict(r) for r in db.execute("SELECT * FROM rules ORDER BY id")
         ]
@@ -117,12 +127,13 @@ def monitor():
                 rule["waiting"] = "缺少该周期的基准报价"
         result["events"] = [
             dict(r)
-            for r in db.execute("""SELECT e.*,o.status,q.ts,q.source,q.price,b.price base,b.ts base_ts
-            FROM alert_events e LEFT JOIN outbox o ON e.notification=o.id LEFT JOIN quotes q ON q.id=e.quote_id
+            for r in db.execute("""SELECT e.*,q.ts,q.source,q.price,b.price base,b.ts base_ts
+            FROM alert_events e LEFT JOIN quotes q ON q.id=e.quote_id
             LEFT JOIN quotes b on b.id=e.base_id ORDER BY e.id DESC LIMIT 80""")
         ]
+        annotate_events(db, result["events"], now)
         result["messages"] = [
-            dict(r)
+            delivery_record(r, now)
             for r in db.execute("SELECT * FROM outbox ORDER BY id DESC LIMIT 40")
         ]
         result["sync"] = [
@@ -149,6 +160,27 @@ def monitor():
     return result
 
 
+def read_detail(key, *, by_event=False):
+    if not valid_id(key):
+        raise HTTPException(422, "提醒编号无效")
+    selector = {"event_id" if by_event else "job": int(key)}
+    with connect() as db:
+        data = detail(db, int(time.time()), **selector)
+        if data is None:
+            raise HTTPException(404, "找不到原始提醒，请在活动记录中核对")
+        return data
+
+
+@router.get("/api/v2/notifications/{key}")
+def notification_detail(key: str):
+    return read_detail(key)
+
+
+@router.get("/api/v2/events/{key}")
+def event_detail(key: str):
+    return read_detail(key, by_event=True)
+
+
 @router.post("/api/v2/rules")
 def add_rule(rule: Rule):
     with connect(write=True) as db:
@@ -167,16 +199,31 @@ def update_rule(key: int, rule: Rule):
         old = db.execute("SELECT * FROM rules WHERE id=?", (key,)).fetchone()
         if not old:
             raise HTTPException(404)
+        if all(old[k] == value for k, value in rule.model_dump().items()):
+            return {"ok": True}
         db.execute(
-            """UPDATE rules SET symbol=:symbol,mode=:mode,threshold=:threshold,major=:major,
+            """UPDATE rules SET version=version+1,symbol=:symbol,mode=:mode,threshold=:threshold,major=:major,
             minutes=:minutes,cooldown=:cooldown,enabled=:enabled WHERE id=:id""",
             {**rule.model_dump(), "id": key},
         )
+        trim_pending(db, rule=f"rule:{key}")
         if any(
             old[k] != getattr(rule, k)
             for k in ("symbol", "mode", "minutes", "threshold", "major")
         ):
             db.execute("DELETE FROM alert_states WHERE rule=?", (f"rule:{key}",))
+            db.execute(
+                "DELETE FROM conversion_checkpoints WHERE rule=?", (f"rule:{key}",)
+            )
+        else:
+            # A delayed wake still needs the prior level to undo invalid pairs.
+            # Only quotes recorded after this edit may trigger a new event.
+            db.execute(
+                """UPDATE conversion_checkpoints
+                   SET replay_after_id=(SELECT coalesce(max(id),0) FROM quotes)
+                   WHERE rule=?""",
+                (f"rule:{key}",),
+            )
     return {"ok": True}
 
 
@@ -184,6 +231,9 @@ def update_rule(key: int, rule: Rule):
 def remove_rule(key: int):
     with connect(write=True) as db:
         db.execute("DELETE FROM rules WHERE id=?", (key,))
+        db.execute("DELETE FROM conversion_checkpoints WHERE rule=?", (f"rule:{key}",))
+        trim_pending(db, rule=f"rule:{key}")
+        db.execute("DELETE FROM alert_states WHERE rule=?", (f"rule:{key}",))
     return {"ok": True}
 
 
@@ -242,7 +292,18 @@ def next_message(
         checkpoint = contact_key(db)
         answer = (claim(db, now) if settings.enable_notification else None) or {}
         if pid is not None:
-            answer.update(pid=pid, markets=snapshot(db, now, pulse=meta))
+            state = snapshot(db, now, pulse=meta)
+            state["tasks"] = menu_tasks(db)
+            if network == "offline":
+                state["collection"] = "网络断开"
+            elif (
+                not state["at"]
+                or now - state["at"] > settings.collection_interval * 2 + 10
+            ):
+                state["collection"] = "等待采集恢复"
+            else:
+                state["collection"] = "行情源异常" if state["errors"] else "采集正常"
+            answer.update(pid=pid, markets=state)
     remember_contact(checkpoint, meta)
     if recovered and network != "offline":
         from app.scheduler import state
@@ -258,6 +319,11 @@ def record_result(
     job: int,
     result: Literal["failed", "submitted", "denied", "unknown"],
     detail: str = Query("", max_length=180),
+    attempt: int | None = Query(None, ge=1, le=3),
 ):
     with connect(write=True) as db:
-        return {"ok": acknowledge(db, job, result, detail, int(time.time()))}
+        return {
+            "ok": acknowledge(
+                db, job, result, detail, int(time.time()), attempt=attempt
+            )
+        }

@@ -126,9 +126,21 @@ def amend(db, key, entry=None):
                 "UPDATE trade_links SET trade_id=? WHERE trade_id=?", (new_id, key)
             )
     if entry and entry["side"] == "buy":
-        db.execute("UPDATE fund_orders SET trade_id=? WHERE trade_id=?", (new_id, key))
-    else:
-        db.execute("UPDATE fund_orders SET status='reversed' WHERE trade_id=?", (key,))
+        db.execute(
+            """UPDATE fund_orders SET trade_id=?,updated=?
+            WHERE trade_id=? AND status='confirmed' AND channel=? AND at<=?""",
+            (new_id, int(time.time()), key, entry["channel"], entry["at"]),
+        )
+    # A correction to a different channel or to before the application
+    # invalidates the receipt. Never recreate a reservation implicitly.
+    db.execute(
+        "UPDATE fund_orders SET status='reversed',updated=? WHERE trade_id=?",
+        (int(time.time()), key),
+    )
+    if previous["side"] == "sell":
+        from .budgets import reconcile_returns
+
+        reconcile_returns(db, previous["sequence"], key)
     db.execute("DELETE FROM trade_links WHERE trade_id=?", (key,))
     return finish(db)
 

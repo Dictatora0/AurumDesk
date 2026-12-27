@@ -5,7 +5,7 @@ import UserNotifications
 import IOKit.ps
 import IOKit.pwr_mgt
 
-struct Endpoint: Decodable {
+struct Endpoint: Decodable, Equatable {
     let pid: Int32
     let port: Int
     let token: String
@@ -21,14 +21,15 @@ struct Quote: Decodable, Equatable {
         ["closed":"休市", "missing":"暂无报价", "stale":"已停更", "live":"更新中",
          "error":"采集失败", "unavailable":"暂不可比"][state] ?? state
     }
-    var value: String {
+    func value(for key: String) -> String {
         guard let price, state != "unavailable" else { return "—" }
-        return String(format:"%.2f",price)
+        return String(format:key == "USD/CNY" ? "%.4f" : "%.2f", price)
     }
 }
 
 struct Notice: Decodable, Equatable {
-    let title: String
+    let id: Int
+    let created: Double
     let status: String
     var label: String {
         ["pending":"等待提交", "sending":"提交中", "submitted":"已提交", "denied":"权限被拒",
@@ -36,7 +37,15 @@ struct Notice: Decodable, Equatable {
     }
 }
 
+struct MenuTask: Decodable, Equatable, Identifiable {
+    let id: Int
+    let at: Double
+    let symbol: String
+}
+
 struct Markets: Decodable, Equatable {
+    let collection: String
+    let tasks: [MenuTask]
     let latest_notice: Notice?
     let items: [String: Quote]
     let start: String
@@ -44,7 +53,7 @@ struct Markets: Decodable, Equatable {
     let spread: Double?
     let notify: Bool
 }
-struct Job: Decodable { let pid: Int32?; let markets: Markets?; let id: Int?; let title: String?; let body: String?; let view: String?; let plan_id: Int? }
+struct Job: Decodable { let pid: Int32?; let markets: Markets?; let id: Int?; let attempt: Int?; let title: String?; let body: String?; let plan_id: Int? }
 struct Ticket: Decodable { let ticket: String }
 
 @MainActor
@@ -68,10 +77,19 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
         fmt.dateFormat = "HH:mm"
         return fmt
     }()
+    private let quoteClock: DateFormatter = {
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier:"zh_CN")
+        clock.timeZone = TimeZone(identifier:"Asia/Shanghai")
+        clock.dateFormat = "MM-dd HH:mm:ss"
+        return clock
+    }()
     private var lastLoginCheck = Date.distantPast
     @Published var needsLoginApproval = false
     private let pathMonitor = NWPathMonitor()
     private var transitions = TransitionBuffer()
+    private var requests = DashboardRequests()
+    @Published private(set) var canRetry = false
     private var firstPowerCheck = true
     private var transitionCount = 0
     @Published var network = "unknown"
@@ -92,9 +110,20 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
         }
     }
 
-    var label: String {
-        guard let q = markets?.items["Au99.99"] else { return "Au —" }
-        return "Au " + q.value + (q.state == "live" ? "" : " ·")
+    var permissionLabel: String {
+        let label = ["authorized":"已授权", "denied":"权限被拒", "pending":"等待授权"][permission] ?? "待确认"
+        return "系统通知 · " + label + (markets?.notify == false ? "（应用内已关闭）" : "")
+    }
+
+    func label(_ key: String) -> String {
+        let name = ["Au99.99":"Au", "XAU/USD":"现货", "XAU/CNY":"折算", "USD/CNY":"汇率", "GC":"期金"][key] ?? "Au"
+        guard let q = markets?.items[key] else { return name + " —" }
+        return name + " " + q.value(for:key) + (q.state == "live" ? "" : " ·")
+    }
+
+    func time(_ ts: Double?) -> String {
+        guard let ts else { return "暂无时间" }
+        return quoteClock.string(from:Date(timeIntervalSince1970:ts))
     }
 
     override init() {
@@ -193,6 +222,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
 
     func tick() {
         updatePower()
+        openPending()
         guard !checking else {return}
         checking = true
         Task {
@@ -224,9 +254,8 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                 stamp = Date()
                 restarts = 0
                 if generation == transitionCount && latest != markets { markets = latest }
-                let nextStatus = !latest.notify ? "通知已关闭" : (permission=="authorized" ? "本机监控中" :
-                    (permission=="denied" ? "通知权限被拒" : "等待通知授权"))
-                if status != nextStatus { status = nextStatus }
+                if status != latest.collection { status = latest.collection }
+                openPending()
                 transitions.acknowledge(batch)
                 if let id = job.id, let title = job.title, let body = job.body {
                     let result: String
@@ -237,18 +266,16 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                         let content = UNMutableNotificationContent()
                         content.title = title
                         content.body = body
-                        if job.view == "ledger", let plan = job.plan_id {
-                            content.userInfo = ["plan": plan]
-                        } else if job.view == "funds" {
-                            content.userInfo = ["funds": true]
-                        }
+                        content.userInfo = ["notification": id]
+                        if let plan = job.plan_id { content.userInfo["plan"] = plan }
                         content.sound = .default
                         do {
                             try await center.add(UNNotificationRequest(identifier:"GoldPrice-\(id)",content:content,trigger:nil))
                             result = "submitted"
                         } catch { result = "failed" }
                     } else { result = permission == "denied" ? "denied" : "failed" }
-                    _ = try await request("/native/ack/\(id)?result="+result,Job.self,post:true)
+                    let attempt = job.attempt.map { "&attempt=\($0)" } ?? ""
+                    _ = try await request("/native/ack/\(id)?result="+result+attempt,Job.self,post:true)
                 }
             } catch {
                 endpoint = nil
@@ -322,22 +349,39 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
         if process?.isRunning == true { process?.terminate() }
     }
 
-    func dashboard(ledger: Bool = false, plan: Int? = nil, funds: Bool = false, review: Bool = false) {
-        let suffix = plan.map { "&plan=\($0)" } ?? ""
-        let location = review ? "/?open=menu&view=review#" : funds ? "/?open=menu&view=funds#" : ledger ? "/?open=menu&view=ledger" + suffix + "#" : "/?open=menu#"
+    func dashboard(_ target: Dashboard = .monitor) {
+        requests.add(target, now:Date.timeIntervalSinceReferenceDate)
+        if endpoint == nil { restarts = 0; tick() }
+        else { openPending() }
+    }
+
+    func retryDashboards() {
+        requests.retryTimedOut(now:Date.timeIntervalSinceReferenceDate)
+        restarts = 0
+        tick()
+    }
+
+    private func openPending() {
+        let target = requests.begin(ready:markets != nil && endpoint != nil,
+                                    now:Date.timeIntervalSinceReferenceDate)
+        let timedOut = !requests.retry.isEmpty
+        if canRetry != timedOut { canRetry = timedOut }
+        guard let target, let peer = endpoint else { return }
         Task {
-            if let ticket = try? await request("/native/ticket",Ticket.self,post:true),
-               let peer = endpoint, let url = URL(string:peer.host+location+ticket.ticket) {
-                NSWorkspace.shared.open(url)
-            } else { restarts = 0; tick() }
+            var opened = false
+            if let ticket = try? await request("/native/ticket", Ticket.self, post:true),
+               peer == endpoint, let url = URL(string:peer.host + target.location + ticket.ticket) {
+                opened = NSWorkspace.shared.open(url)
+            }
+            requests.finish(opened:opened)
+            if opened { openPending() }
         }
     }
 
     nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter,
         didReceive response:UNNotificationResponse) async {
-        let plan = response.notification.request.content.userInfo["plan"] as? Int
-        let funds = response.notification.request.content.userInfo["funds"] as? Bool == true
-        await dashboard(ledger: plan != nil, plan: plan, funds: funds)
+        let target = Dashboard.clicked(response.notification.request.content.userInfo)
+        await dashboard(target)
     }
 
     nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter,
@@ -347,27 +391,46 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
 @main
 struct AurumDeskApp: App {
     @StateObject var model = Monitor()
+    @AppStorage("primaryQuote") private var primary = "Au99.99"
+    private let symbols = ["Au99.99","XAU/USD","USD/CNY","XAU/CNY","GC"]
+    private let labels = ["Au99.99":"国内 Au99.99", "XAU/USD":"国际现货", "USD/CNY":"美元汇率",
+                          "XAU/CNY":"折算价", "GC":"纽约期金"]
+
     var body: some Scene {
         MenuBarExtra {
-            Text("AurumDesk 金衡  ·  "+model.status)
-            if model.network == "offline" { Text("网络断开 · 等待恢复后新报价") }
+            Text("AurumDesk 金衡 · " + model.status)
+            Text(model.permissionLabel)
+            if model.canRetry {
+                Button("打开超时 · 重试上次操作") { model.retryDashboards() }
+            }
             Divider()
-            ForEach(["Au99.99","XAU/USD","XAU/CNY","USD/CNY","GC"],id:\.self) { key in
+            Text("黄金行情 · 北京时间")
+            ForEach(symbols, id:\.self) { key in
                 if let quote = model.markets?.items[key] {
-                    Text("\(quote.contract?.isEmpty == false ? quote.contract! : key)    \(key == "USD/CNY" && quote.price != nil ? String(format:"%.4f",quote.price!) : quote.value)    \(quote.status)")
-                    if key == "Au99.99", let ts = quote.ts {
-                        Text(Date(timeIntervalSince1970:ts).formatted(date:.abbreviated,time:.standard))
+                    Button("\(labels[key] ?? key)   \(quote.value(for:key))   \(model.time(quote.ts)) · \(quote.status)") {
+                        model.dashboard()
                     }
                 }
             }
             if let spread = model.markets?.spread { Text(String(format:"内外价差   %+.2f 元/克",spread)) }
-            Divider()
-            if let notice = model.markets?.latest_notice {
-                Text("最近通知　\(notice.title)　\(notice.label)")
+            Picker("菜单栏主价", selection:$primary) {
+                ForEach(symbols, id:\.self) { key in Text(labels[key] ?? key).tag(key) }
             }
-            Button("打开个人账本") {model.dashboard(ledger:true)}.keyboardShortcut("l")
-            Button("黄金 ETF 与联接基金") {model.dashboard(funds:true)}
-            Button("周报与复盘") {model.dashboard(review:true)}
+            Divider()
+            Button("今日") { model.dashboard(.today) }.keyboardShortcut("t")
+            ForEach(model.markets?.tasks ?? []) { item in
+                Button("待办 · \(labels[item.symbol] ?? item.symbol)   \(model.time(item.at)) · #\(item.id)") {
+                    model.dashboard(.event(item.id))
+                }
+            }
+            if let notice = model.markets?.latest_notice {
+                Button("最近通知 · \(notice.label)   \(model.time(notice.created))") {
+                    model.dashboard(.notification(notice.id))
+                }
+            }
+            Button("打开个人账本") {model.dashboard(.ledger)}.keyboardShortcut("l")
+            Button("黄金 ETF 与联接基金") {model.dashboard(.funds)}
+            Button("周报与复盘") {model.dashboard(.review)}
             Button("打开行情看板") {model.dashboard()}.keyboardShortcut("o")
             Toggle("登录时启动",isOn:Binding(get:{model.login},set:{model.setLogin($0)}))
             if model.needsLoginApproval {
@@ -382,6 +445,6 @@ struct AurumDeskApp: App {
             Button("查看本地日志") { NSWorkspace.shared.open(model.home) }
             Divider()
             Button("退出 AurumDesk") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: {Text(model.label)}
+        } label: {Text(model.label(primary))}
     }
 }

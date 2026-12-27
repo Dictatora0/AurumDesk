@@ -42,7 +42,14 @@ class Preview(Payload):
     replace: bool = False
 
 
+class Match(Payload):
+    line: int = Field(gt=0)
+    order_id: int = Field(gt=0, lt=2**63)
+    accept_difference: bool = False
+
+
 class Confirmation(Payload):
+    matches: list[Match] = Field(default_factory=list, max_length=3000)
     token: str = Field(max_length=64)
     approve_legacy: bool = False
 
@@ -50,7 +57,14 @@ class Confirmation(Payload):
 @router.get("/ledger")
 def read_ledger():
     with connect() as db:
-        return dict(**valuation.portfolio(db), plans=plans.list_plans(db))
+        from app.ledger.budgets import pending_matches
+
+        data = valuation.portfolio(db)
+        return dict(
+            **data,
+            plans=plans.list_plans(db),
+            matches=pending_matches(db, data["transactions"]),
+        )
 
 
 @router.get("/transactions")
@@ -139,4 +153,4 @@ def import_preview(payload: Preview):
 
 @router.post("/imports/confirm")
 def import_confirm(payload: Confirmation):
-    return imports.confirm(payload.token, payload.approve_legacy)
+    return imports.confirm(payload.token, payload.approve_legacy, payload.matches)

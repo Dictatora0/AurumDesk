@@ -185,14 +185,9 @@ def initialize(path, legacy=None):
                 "INSERT INTO schema_migrations VALUES(1,?,?)",
                 (digest, int(time.time())),
             )
-            from app.ledger.schema import install
+            from app.ledger.schema import install_after
 
-            from app.ledger import plan_schema, fund_schema, review_schema
-
-            install(db)
-            plan_schema.install(db)
-            fund_schema.install(db)
-            review_schema.install(db)
+            install_after(db, 1)
             # Starter rules are editable in the local dashboard.
             db.executemany(
                 "INSERT INTO rules(symbol,mode,threshold,major,minutes,cooldown) VALUES(?,?,?,?,?,30)",

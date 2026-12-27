@@ -119,7 +119,7 @@ function weekly(){
   $("ohlc-days").replaceChildren();
   table($("ohlc-days"),["本周日期","开盘","最高","最低","收盘"],m.bars.map(b=>[b.day,num(b.open),num(b.high),num(b.low),num(b.close)]),"本周暂无日线");
   write("spread",a?signed(a.value)+" 元/克":"暂无配对");
-  write("pair-detail",a?clock(a.at)+" · 国内 "+num(a.domestic)+" − 外盘折算 "+num(a.converted)+" · 相差 "+a.gap+" 秒":"仅比较相隔不超过 2 分钟的有效国内价和外盘人民币折算价。");
+  write("pair-detail",a?clock(a.at)+" · 国内 "+num(a.domestic)+" − 外盘折算 "+num(a.converted)+" · 相差 "+a.gap+" 秒":"国内价、现货和汇率需要在同一 2 分钟内均有效。");
   const n=p.assets.length;
   write("marks",n?"参考市值 · 已报价 "+p.marked+" / "+n+" 项":"参考市值 · 暂无持仓");
   write("market-value",money(p.value));
@@ -163,6 +163,11 @@ function saved(){
 }
 function forecast(){
   const f=data.forecast;
+  const observed=$("forward-models");
+  observed.replaceChildren(tag("p","缺少可核验版本或时间的信号 "+data.signals.unverified+" 条，已排除。"));
+  table(observed,["来源","周期","训练期","样本","有效","待到期","缺报价","布里尔分数","说明"],
+    data.signals.models.map(m=>[(m.source==="heuristic"?"规则 ":"模型 ")+m.version,m.horizon+" 天",
+      m.span?.join(" 至 ")||"—",m.samples??"—",m.valid,m.pending,m.missing,num(m.brier,4),m.reason||"—"]),"暂无可核验的样本。");
   write("toggle-capture",data.enabled?"暂停自动留存":"恢复自动留存");
   write("capture-note",(data.enabled?"自动留存已开启":"已暂停新预测，原有记录保留")+" · 每个官方收盘日最多一条。目标日为起点后 7 个自然日，休市不顺延。");
   write("model-version","模型 "+f.model+" · 上金所 Au99.99 · 单位为元/克。与详细分析中的趋势情景单独计算。");
@@ -189,7 +194,7 @@ async function refresh(week,run){
   if(!$("until").value)$("until").value=data.today;
   const id=selectedRun?.id||data.runs[0]?.id;
   selectedRun=run||(id?await request("/runs/"+id):null);
-  weekly();saved();forecast();
+  weekly();saved();forecast();decisions();
   $("review-content").hidden=false;
 }
 function show(){
@@ -219,3 +224,57 @@ $("saved-runs").onchange=e=>act(async()=>{selectedRun=await request("/runs/"+e.t
 $("toggle-capture").onclick=()=>act(async()=>{await request("/settings",{enabled:!data.enabled});await refresh(data.market.start);});
 show();
 act(()=>refresh());
+
+function decisions(){
+  const d=data.decisions;
+  stats($("decision-stats"),[["分批到价",d.triggers],["已核对",d.reviewed+" / "+d.rows.length],
+    ["关联成交",d.fills],["记录暂缓",d.deferred],["重复受理",d.duplicates],["超出当时可用额度",money(d.over)]]);
+  const root=$("decision-week");root.replaceChildren();
+  if(d.events.length){
+    const block=tag("details");block.append(tag("summary","分批到价和系统受理记录"));
+    for(const evt of d.events){
+      const a=tag("a",clock(evt.at)+"　"+evt.message+"　有据可查的系统受理 "+evt.submissions+" 次 ↗");
+      a.href="/monitor?event="+evt.id;
+      const p=tag("p");p.append(a);block.append(p);
+    }
+    root.append(block);
+  }
+  for(const row of d.rows){
+    const line=tag("div",null,"observation"),a=tag("a","#"+row.id+"　"+row.title+" ↗");
+    a.href="/today?decision="+row.id;
+    line.append(a,tag("small",clock(row.at)+"　"+row.status));
+    const note=[];
+    if(row.target)note.push("参考目标 "+row.target);
+    if(row.channel_limit)note.push("渠道限价 "+row.channel_limit);
+    if(row.fill_price)note.push("成交单价 "+Number(row.fill_price).toFixed(4));
+    for(const action of row.timeline)note.push(clock(action.at)+"　"+action.label+(action.trade?" #"+action.trade:""));
+    if(row.trades.length)note.push("流水 "+row.trades.map(id=>"#"+id).join("、")+"　含费 "+money(row.actual)+"　费用 "+money(row.fees)+"　与试算差额 "+money(row.deviation));
+    if(row.invalid.length)note.push("已更正或撤销 "+row.invalid.map(i=>"#"+i).join("、"));
+    if(note.length)line.append(tag("p",note.join("　")));
+    root.append(line);
+  }
+  if(!d.rows.length)root.append(tag("p","这周尚未留存个人判断。"));
+  $("compare-decisions").hidden=!d.rows.length;$("compare-result").replaceChildren();
+}
+$("compare-form").onsubmit=e=>{
+  e.preventDefault();
+  act(async()=>{
+    const horizon=+$("compare-days").value,slippage=+$("compare-slip").value;
+    const root=$("compare-result"),rows=[];
+    root.replaceChildren(tag("p","正在核对历史报价…"));
+    let valid=0,pending=0;
+    for(const r of data.decisions.rows){
+      const a=await request("/decisions/simulate",{decision_id:r.id,horizon,slippage});
+      if(a.state==="valid"){
+        valid++;
+        rows.push(["#"+r.id, a.samples+" 笔报价",money(a.decision.delta),money(a.hold.delta),
+          a.plan?money(a.plan.delta):a.plan_note,money(a.decision.fee),money(a.decision.turnover),pct(a.decision.drawdown_pct)]);
+      }else{
+        if(a.state==="pending")pending++;
+        rows.push(["#"+r.id,a.reason,"—","—","—","—","—","—"]);
+      }
+    }
+    root.replaceChildren(tag("p","有效 "+valid+"　待到期 "+pending+"　无法验证 "+(rows.length-pending-valid)+"。金额为相对持有的市值差，已扣交易成本。"));
+    table(root,["判断","覆盖","个人方案","维持持仓","原计划","费用","成交额","最大回撤"],rows,"暂无可比较方案");
+  });
+};

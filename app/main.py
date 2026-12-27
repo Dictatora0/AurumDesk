@@ -164,6 +164,12 @@ def create_app() -> FastAPI:
     app.include_router(funds_router)
     from app.api.review import router as review_router
     app.include_router(review_router)
+    from app.api.today import router as today_router
+    app.include_router(today_router)
+    from app.api.budgets import router as budgets_router
+    app.include_router(budgets_router)
+    from app.api.decisions import router as decisions_router
+    app.include_router(decisions_router)
 
     @app.exception_handler(LedgerError)
     async def ledger_error(request, exc):
@@ -208,6 +214,11 @@ def create_app() -> FastAPI:
     static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "static"))
     if os.path.isdir(static_dir):
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+        @app.get("/today")
+        def today_page():
+            with open(os.path.join(static_dir, "today.html"), encoding="utf-8") as page:
+                return HTMLResponse(page.read(), headers={"Cache-Control": "no-store"})
 
         @app.get("/review")
         def review_page():

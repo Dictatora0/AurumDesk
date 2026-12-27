@@ -5,6 +5,7 @@ import sqlite3
 
 from fastapi.testclient import TestClient
 import pytest
+from app.ledger.schema import migrations
 
 from app.access import TOKEN
 from app.database import engine
@@ -313,7 +314,7 @@ def test_v1_transactional_upgrade_and_restore(tmp_path):
             for r in db.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             )
-        ] == [1, 2, 3, 4, 5]
+        ] == list(range(1, len(migrations()) + 2))
     backup = next((tmp_path / "backups").glob("before-ledger-*.db"))
     with connect(backup) as db:
         assert (
@@ -462,3 +463,95 @@ def test_audit_keeps_batch_and_line_when_editing_imports(c):
     assert state["audit"][0]["line"] == 4
     assert state["transactions"][0]["previous"] == last["id"]
     assert state["assets"][0]["realized"] == "139.00"
+
+
+def test_verified_upgrade_from_review_database(tmp_path, monkeypatch):
+    import hashlib
+    from app.local_store import SCHEMA
+    from app.ledger import schema, plan_schema, fund_schema, review_schema
+
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as db:
+        db.executescript(SCHEMA)
+        db.execute(
+            "INSERT INTO schema_migrations VALUES(1,?,1)",
+            (hashlib.sha256(SCHEMA.encode()).hexdigest(),),
+        )
+        for m in (schema, plan_schema, fund_schema, review_schema):
+            m.install(db)
+        db.execute("INSERT INTO preferences VALUES('keep','unchanged')")
+    with monkeypatch.context() as patch:
+
+        def fail(db):
+            if (
+                db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
+                > 5
+            ):
+                raise RuntimeError("interrupted")
+
+        patch.setattr("app.local_store.verify", fail)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            initialize(path)
+    with connect(path) as db:
+        assert (
+            db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 5
+        )
+    initialize(path)
+    initialize(path)
+    with connect(path) as db:
+        assert (
+            db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] > 5
+        )
+        assert (
+            db.execute("SELECT value FROM preferences WHERE key='keep'").fetchone()[0]
+            == "unchanged"
+        )
+    with connect(path, write=True) as db:
+        db.execute("UPDATE schema_migrations SET checksum='unknown' WHERE version=5")
+    with pytest.raises(ValueError, match="校验"):
+        initialize(path)
+
+
+@pytest.mark.parametrize("version", range(1, 9))
+def test_each_historical_schema_upgrades_with_verified_snapshot(
+    tmp_path, monkeypatch, version
+):
+    from app.ledger import schema
+
+    path = tmp_path / "upgrade.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            schema, "migrations", lambda steps=schema.migrations()[: version - 1]: steps
+        )
+        initialize(path)
+    initialize(path)
+    initialize(path)
+    (saved,) = list((tmp_path / "backups").glob("before-*.db"))
+    for dbpath, expected in [(path, 9), (saved, version)]:
+        with connect(dbpath) as db:
+            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert (
+                db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
+                == expected
+            )
+
+
+def test_migration_backup_disk_error_preserves_source(tmp_path, monkeypatch):
+    from app.ledger import schema
+
+    path = tmp_path / "disk.db"
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "migrations", lambda steps=schema.migrations()[:4]: steps)
+        initialize(path)
+
+    def full(*args):
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr("app.local_store.snapshot", full)
+    with pytest.raises(OSError, match="disk full"):
+        initialize(path)
+    with connect(path) as db:
+        assert (
+            db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 5
+        )
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

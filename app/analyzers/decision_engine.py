@@ -1,6 +1,6 @@
 from typing import Dict, Optional
 
-from app.analyzers.probability_model import predict_upside_probability
+from app.analyzers.probability_model import predict_upside_probability, training_span
 from app.market_indicators import MarketIndicators
 from app.market_context import analyze_multi_timeframe, build_entry_context, get_price_momentum, is_falling_knife
 from app.trading_thresholds import TradingThresholds
@@ -187,6 +187,13 @@ def evaluate_decision_core(
         "upside_probability": upside_probability,
         "heuristic_upside_probability": heuristic_probability,
         "probability_source": probability_source,
+        "probability_version": "logistic-v2" if probability_source == "logistic_regression" else "rules-v1",
+        "probability_span": training_span(probability_samples),
+        "probability_reason": (
+            "历史买入样本训练，尚需样本外验证" if probability_source == "logistic_regression"
+            else "有效训练样本不足 60 条或数据不可用" if probability_samples < 60
+            else "结果类别单一或模型不可用，已切换到规则评分"
+        ),
         "probability_samples": probability_samples,
         "probability_horizon_days": probability_horizon_days,
         "downside_risk_bp": downside_risk_bp,

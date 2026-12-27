@@ -11,10 +11,11 @@
 <body>
 <header><div class="wrap">
   <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-  <nav><a href="/ledger">个人账本</a><a href="/monitor" aria-current="page">行情监控</a><a href="#rules">提醒设置</a><a href="#runtime">运行自检</a><a href="#log">活动记录</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <nav><a href="/today">今日</a><a href="/ledger">个人账本</a><a href="/monitor" aria-current="page">行情监控</a><a href="#rules">提醒设置</a><a href="#runtime">运行自检</a><a href="#log">活动记录</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
   <small id="connection">正在连接本机服务</small>
 </div></header>
 <main class="wrap">
+  <p id="legacy-alert" role="status" hidden>这条旧通知缺少编号，无法定位原事件。请在活动记录中核对。</p>
   <p id="notice" role="status" hidden></p>
   <section class="grid">
     <article>
@@ -42,6 +43,7 @@
     </details>
     <details id="transitions">
       <summary>设备事件与恢复记录</summary>
+      <div id="sleep-gaps"></div>
       <div class="grid logs">
         <div><h3>最近设备事件</h3><div id="machine-events"></div></div>
         <div><h3>恢复后首笔有效报价</h3><p id="resume-time"></p><div id="recovered"></div></div>
@@ -66,6 +68,16 @@
     <details id="legacy"><summary>旧版混合报价 · 仅供查阅</summary><div id="old"></div><button id="more">继续加载</button></details>
   </section>
 </main>
+<dialog id="notification-detail" aria-labelledby="detail-title">
+  <div class="head">
+    <h2 id="detail-title">提醒详情</h2>
+    <button id="refresh-detail" type="button">重新核对</button>
+    <button id="close-detail" type="button" autofocus>关闭</button>
+  </div>
+  <p id="detail-status" role="status"></p>
+  <div id="event-details"></div>
+  <div id="attempt-details"></div>
+</dialog>
 <dialog id="editor"><form id="edit">
   <h2>提醒规则</h2><label>监控品种<select name="symbol">
   <option>Au99.99</option><option>XAU/USD</option><option>XAU/CNY</option><option value="GC">纽约黄金期货</option></select></label>

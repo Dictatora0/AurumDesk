@@ -1,8 +1,20 @@
 """Durable transition rules. Caller commits quotes, events and the outbox together."""
 
+import json
 from datetime import datetime, timedelta
-from app.collectors.markets import SH, DOM, CNY, FUT, SPOT, UNITS
+
+from app.collectors.markets import CNY, DOM, FUT, SH, SPOT, UNITS
 from app.local_store import preference
+
+from .notifications import (
+    checkpoint_conversion,
+    condition,
+    event_rows,
+    expire_handoffs,
+    render_pending,
+    rule_problem,
+    start_attempt,
+)
 
 TEST_NOTIFICATION_TITLE = "AurumDesk · 测试通知"
 # Old deliveries remain in the same database after the rename.
@@ -53,11 +65,12 @@ def rules_for(db, symbol):
                         major=None,
                         minutes=1440,
                         cooldown=r["cooldown_minutes"],
+                        version=r["updated_at"],
                     ),
                 )
         yield (
             "domestic:spike",
-            dict(mode="abs", threshold=5, major=5, minutes=60, cooldown=30),
+            dict(mode="abs", threshold=5, major=5, minutes=60, cooldown=30, version=1),
         )
 
 
@@ -88,9 +101,11 @@ def measure(db, q, rule):
     return round((q["price"] / base["price"] - 1) * 100, 8), base["id"]
 
 
-def evaluate(db, q, now, fx_only=False):
+def evaluate(db, q, now, fx_only=False, *, recheck=None):
     triggers = []
     for key, r in rules_for(db, q["symbol"]):
+        if recheck is not None and key not in recheck:
+            continue
         value, base = measure(db, q, r)
         if value is None:
             continue
@@ -116,12 +131,19 @@ def evaluate(db, q, now, fx_only=False):
             (key, q["contract"]),
         ).fetchone()
         last = state["last_sent"] if state else None
-        old = state["level"] if state else 0
-        db.execute(
-            """INSERT INTO alert_states VALUES(?,?,?,?,?)
-            ON CONFLICT(rule,contract) DO UPDATE SET level=excluded.level,last_quote=excluded.last_quote""",
-            (key, q["contract"], level, last, q["id"]),
-        )
+        if recheck is not None:
+            # Keep the valid latest state. Compare it to the last observation
+            # before the invalid chain, not to the suppressed crossing.
+            old = recheck[key]
+        else:
+            old = state["level"] if state else 0
+            if q["symbol"] == CNY:
+                checkpoint_conversion(db, key, q, state)
+            db.execute(
+                """INSERT INTO alert_states VALUES(?,?,?,?,?)
+                ON CONFLICT(rule,contract) DO UPDATE SET level=excluded.level,last_quote=excluded.last_quote""",
+                (key, q["contract"], level, last, q["id"]),
+            )
         if not level or (level * old > 0 and abs(level) <= abs(old)):
             continue
         level = abs(level)
@@ -142,8 +164,8 @@ def evaluate(db, q, now, fx_only=False):
         if q["symbol"] == CNY and fx_only:
             label += "（汇率更新）"
         event_id = db.execute(
-            """INSERT INTO alert_events(at,rule,quote_id,base_id,contract,level,value,message,reason,night)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO alert_events(at,rule,quote_id,base_id,contract,level,value,message,reason,night,condition)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 now,
                 key,
@@ -155,6 +177,7 @@ def evaluate(db, q, now, fx_only=False):
                 label,
                 reason,
                 night,
+                json.dumps(dict(r, asset=q["symbol"])),
             ),
         ).lastrowid
         if reason == "send":
@@ -229,66 +252,29 @@ def digest(db, now):
 
 
 def claim(db, now):
-    # An interrupted handoff is ambiguous. Never re-send blindly.
-    db.execute(
-        "UPDATE outbox SET status='unknown' WHERE status='sending' AND updated<?",
-        (now - 90,),
-    )
-    db.execute(
-        "UPDATE outbox SET status='expired' WHERE status='pending' AND created<?",
-        (now - 300,),
-    )
-    row = db.execute(
-        """SELECT * FROM outbox WHERE status='pending' AND
-        (updated IS NULL OR updated<=?) ORDER BY id LIMIT 1""",
-        (now - 10,),
-    ).fetchone()
-    if row:
-        db.execute(
-            "UPDATE outbox SET status='sending',updated=?,attempts=attempts+1 WHERE id=?",
-            (now, row["id"]),
-        )
-        response = {k: row[k] for k in ("id", "title", "body")}
-        plan = db.execute(
-            "SELECT rule FROM alert_events WHERE notification=? AND (rule LIKE 'plan:%' OR rule LIKE 'fund:%')",
-            (row["id"],),
-        ).fetchone()
-        if plan and plan[0].startswith("fund:"):
-            response.update(view="funds")
-        elif plan:
-            response.update(view="ledger", plan_id=int(plan[0].split(":")[1]))
-        return response
-    return None
+    return start_attempt(db, now)
 
 
-def acknowledge(db, job, result, detail, now):
+def acknowledge(db, job, result, detail, now, *, attempt=None):
+    expire_handoffs(db, now)
+    # A timeout is not a terminal native receipt. A late success or denial
+    # can settle that same attempt, but a late failure must never requeue it.
     prior = db.execute(
-        "SELECT * FROM outbox WHERE id=? AND status='sending'", (job,)
+        """SELECT o.* FROM outbox o JOIN notification_attempts a
+           ON a.notification=o.id AND a.attempt=o.attempts
+           WHERE o.id=? AND (? IS NULL OR a.attempt=?) AND a.resolved IS NULL
+             AND (o.status='sending' OR (o.status='unknown' AND a.status='unknown'
+                  AND ? IN ('submitted','denied')))""",
+        (job, attempt, attempt, result),
     ).fetchone()
     if not prior:
         return False
     status = "pending" if result == "failed" and prior["attempts"] < 3 else result
-    if status == "pending":
-        # A feed or price rule can be disabled during the native request.
-        event = db.execute(
-            """SELECT e.rule,q.symbol FROM alert_events e JOIN quotes q ON q.id=e.quote_id
-            WHERE e.notification=? AND (e.rule LIKE 'fund:%' OR e.rule LIKE 'plan:%')""",
-            (job,),
-        ).fetchone()
-        if event and event["symbol"].startswith(("fund:", "etf:")):
-            if db.execute(
-                "SELECT 1 FROM fund_feeds WHERE asset=? AND NOT enabled",
-                (event["symbol"],),
-            ).fetchone():
-                status = "expired"
-            elif (
-                event["rule"].startswith("fund:")
-                and not db.execute(
-                    "SELECT 1 FROM fund_rules WHERE id=? AND enabled",
-                    (int(event["rule"].split(":")[1]),),
-                ).fetchone()
-            ):
-                status = "expired"
+    db.execute(
+        """UPDATE notification_attempts SET status=?,resolved=?,detail=?
+           WHERE notification=? AND attempt=?""",
+        (result, now, detail, job, prior["attempts"]),
+    )
     db.execute(
         "UPDATE outbox SET status=?,updated=?,detail=? WHERE id=?",
         (status, now, detail, job),
@@ -311,28 +297,26 @@ def acknowledge(db, job, result, detail, now):
             datetime.fromtimestamp(now).isoformat(" ", timespec="microseconds"),
         ),
     )
-    if (
-        status == "pending"
-        and db.execute(
-            "SELECT 1 FROM alert_events WHERE notification=? AND rule LIKE 'plan:%'",
-            (job,),
-        ).fetchone()
-    ):
-        # A purchase may have completed the batch during native handoff.
-        from .plan_alerts import trim_pending
-
-        trim_pending(db)
+    if status == "pending":
+        render_pending(db, prior)
     if result == "submitted":
-        for r in db.execute(
-            "SELECT rule,contract FROM alert_events WHERE notification=?", (job,)
-        ):
+        payload = db.execute(
+            "SELECT items FROM notification_attempts WHERE notification=? AND attempt=?",
+            (job, prior["attempts"]),
+        ).fetchone()
+        included = (
+            {item["event_id"] for item in json.loads(payload[0])} if payload else set()
+        )
+        for r in event_rows(db, job):
+            if r["id"] not in included or rule_problem(db, r, condition(r)):
+                continue
             db.execute(
                 "UPDATE alert_states SET last_sent=? WHERE rule=? AND contract=?",
-                (now, r[0], r[1]),
+                (now, r["rule"], r["contract"]),
             )
-            if r[0].startswith("signal:"):
+            if r["rule"].startswith("signal:"):
                 db.execute(
                     "UPDATE domestic_analysis_signals SET notified=1 WHERE id=?",
-                    (int(r[0].split(":")[1]),),
+                    (int(r["rule"].split(":")[1]),),
                 )
     return True

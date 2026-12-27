@@ -9,7 +9,7 @@ from pydantic import Field
 from app import funds
 from app.api.plans import Change, Toggle
 from app.collectors.funds import instrument, price_for
-from app.ledger import plans, store
+from app.ledger import plans, store, budgets
 from app.ledger.core import check, money, normalize, number, text, when
 from app.local_store import connect
 
@@ -34,7 +34,22 @@ class Order(Change):
     channel: str
 
 
+class Match(Change):
+    trade_id: int = Field(gt=0, lt=2**63)
+    accept_difference: bool = False
+    link: bool = True
+
+
+@router.post("/orders/{key}/match")
+def match(key: int, q: Match):
+    with connect(write=True) as db:
+        store.require_version(db, q.version)
+        budgets.match_order(db, key, q.trade_id, q.accept_difference, q.link)
+        return dict(id=q.trade_id, **store.finish(db))
+
+
 class Receipt(Change):
+    distinct: bool = False
     at: str
     amount: str
     quantity: str
@@ -172,6 +187,15 @@ def cancel(key: int, change: Change):
 def confirm(key: int, receipt: Receipt):
     with connect(write=True) as db:
         order = pending(db, key, receipt.version)
+        if not receipt.distinct:
+            check(
+                not any(
+                    r["order_id"] == key
+                    for r in budgets.pending_matches(db, store.active(db))
+                ),
+                "存在可关联的同渠道成交，请核对已有流水",
+                409,
+            )
         i = instrument(order["asset"])
         check(text(receipt.fee), "请填写实际手续费，免手续费填 0")
         e = normalize(

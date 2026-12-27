@@ -190,7 +190,7 @@ function trade(side,asset=null,record=null,legacy=false,batchId=null){
   const values=record||(legacy?data.legacy:asset?{kind:asset.kind,...asset.details,quantity:asset.quantity}:{});
   field("side").value=side;
   field("kind").disabled=false;
-  for(const k of ["kind","quantity","channel","code","share","item","weight","purity","craft","external_id","note","basis","fee","amount"]){
+  for(const k of ["kind","form","pieces","premium","quantity","channel","code","share","item","weight","purity","craft","external_id","note","basis","fee","amount"]){
     if(values[k]!=null)field(k).value=values[k];
   }
   field("at").value=values.at?values.at.replace(" ","T"):now();
@@ -202,7 +202,8 @@ function setup(batchId=null){
   const kind=field("kind").value,side=field("side").value,initial=side==="opening",item=kind==="jewelry";
   const key=kind==="gold"?"gold":kind+":"+field("code").value.trim()+":"+(kind==="fund"?field("share").value.trim().toUpperCase():"");
   plansUI.prepareTrade(batchId||$("trade-plan").value,key);
-  const scopes={item,batch:!editRow&&side==="buy"&&$("trade-plan").options.length>1,physical:item&&side!=="sell",fund:["etf","fund"].includes(kind),share:kind==="fund",deal:!initial,
+  const bullion=kind==="gold" && ["coin","bar"].includes(field("form").value);
+  const scopes={item,bullion,gold:kind==="gold",purity:bullion||(item&&side!=="sell"),batch:!editRow&&side==="buy"&&$("trade-plan").options.length>1,physical:item&&side!=="sell",fund:["etf","fund"].includes(kind),share:kind==="fund",deal:!initial,
     price:!initial&&field("basis").value==="gross"};
   for(const label of form.querySelectorAll("[data-for]")){
     label.hidden=!scopes[label.dataset.for];
@@ -211,13 +212,13 @@ function setup(batchId=null){
   field("quantity").readOnly=item;
   if(item)field("quantity").value="1";
   const unit=item?"件":kind==="gold"?"克":"份";
-  write("qty-label","数量（"+unit+"）");
+  write("qty-label",bullion?"合计纯金克重（克）":"数量（"+unit+"）");
   write("time-label",(initial?"期初截止时间":"成交时间")+" · 北京时间");
   write("price-label","或填单价（元/"+unit+"）");
   write("amount-label",initial?"含费总成本（可留空）":field("basis").value==="gross"?"成交金额（元）":side==="buy"?"实付金额（元）":"实收金额（元）");
   write("trade-tip",initial?"此时间及以前的交易已包含在期初中。成本未知请留空。":
     (scopes.price?"金额和单价可任选一项。":"已含手续费的金额不会重复加减费用。")+
-    (item?"首饰金额应已包含工费。":"")+(kind==="gold"?"投资金按克合并，不区分购买渠道。":""));
+    (item?"首饰金额应已包含工费。":"")+(kind==="gold"?"投资金按纯金克重合并计成本，保留渠道与实物明细。":""));
   estimate();
 }
 function estimate(){
@@ -345,6 +346,15 @@ function renderPreview(p){
   }
   table.append(body);scroll.append(table);box.append(scroll);
   box.append(el("p","核对无误后确认。系统会先备份工作库，再一次性写入本批流水。"));
+  if(p.matches?.length){
+    box.append(el("h3","同步确认待处理申购"),el("p","只勾选同一笔交易。确认后按实际成交扣款。"));
+    for(const m of p.matches){
+      const row=el("label",null,"choice"),boxInput=el("input");
+      boxInput.type="checkbox";boxInput.dataset.matchOrder=m.order_id;boxInput.dataset.line=m.line;
+      row.append(boxInput,el("span","第 "+m.line+" 行　"+m.channel+" 实付 "+cash(m.cash)+"，对应申购 #"+m.order_id+" 预留 "+cash(m.application)));
+      box.append(row);
+    }
+  }
   preview=p;
   $("confirm-import").disabled=!p.token;
 }
@@ -368,7 +378,9 @@ $("import").onsubmit=e=>{
     if(preview.replaced.length&&!confirm("将以核对过的历史明细替换对应期初。确认导入？"))return;
     const approve=!!data.legacy&&preview.rows.some(r=>r.entry.kind==="gold");
     if(approve&&!approveLegacy())return;
-    const result=await api("imports/confirm","POST",{token:preview.token,approve_legacy:approve});
+    const matches=[...document.querySelectorAll("#result [data-match-order]:checked")].map(x=>(
+      {order_id:+x.dataset.matchOrder,line:+x.dataset.line,accept_difference:true}));
+    const result=await api("imports/confirm","POST",{token:preview.token,approve_legacy:approve,matches});
     $("filter").value="";$("direction").value="";
     return "导入完成，新增 "+result.added+" 笔";
   });

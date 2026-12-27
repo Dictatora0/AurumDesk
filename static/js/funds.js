@@ -51,21 +51,21 @@ function initFunds(){
     }
     pending.replaceChildren();
     const waiting=funds.orders.filter(o=>o.status==="pending");
-    if(waiting.length)pending.append(el("h3","待确认申购 · "+waiting.length),el("p","未计入份额和预算。撤单仅修改本机记录。"));
+    if(waiting.length)pending.append(el("h3","待确认申购 · "+waiting.length),el("p","已预留额度，确认后记入份额和实付。撤单仅修改本机记录。"));
     for(const o of waiting){
       const row=el("div",null,"line between fund-record");
       const label=el("div");
       label.append(el("b",caption(info(o.asset))+"　"+cash(o.amount)),el("small",o.channel+" · "+o.at+(o.batch_id?" · 已预选批次":"")));
       const ops=el("div",null,"line");
       ops.append(button("确认份额",()=>openReceipt(o),"primary"),button("撤单",()=>{
-        if(confirm("仅撤销本机申请记录，不会向平台发出指令。确认？"))save(null,"orders/"+o.id+"/cancel",{},"已撤销申请，持仓及预算未变");
+        if(confirm("仅撤销本机申请记录，不会向平台发出指令。确认？"))save(null,"orders/"+o.id+"/cancel",{},"已撤销申请并释放预留，持仓未变");
       }));
       row.append(label,ops);
       pending.append(row);
     }
     const processed=funds.orders.filter(o=>o.status!=="pending");
     write("order-count","已处理申购 · "+processed.length);
-    const results={cancelled:"已撤单",confirmed:"已确认",reversed:"原流水已撤销或改向"};
+    const results={cancelled:"已撤单",confirmed:"已确认",reversed:"原成交已变更或撤销，请核对"};
     $("order-log").replaceChildren(...processed.map(o=>el("p",o.at+"　"+caption(info(o.asset))+"　申请 "+cash(o.amount)+"　"+results[o.status]+(o.trade_id?" · 流水 #"+o.trade_id:""))));
     rules.replaceChildren();
     if(funds.rules.length)rules.append(el("h3","到价提醒"));
@@ -139,7 +139,7 @@ function initFunds(){
   sub.onsubmit=e=>{
     e.preventDefault();
     const form=fields(sub);
-    save(sub,"orders",{...form,asset:applying.key,batch_id:+form.batch_id||null},"已登记待确认申购，持仓和预算未变");
+    save(sub,"orders",{...form,asset:applying.key,batch_id:+form.batch_id||null},"已预留申购金额，确认后计入持仓");
   };
   function openReceipt(o){
     order=o;
@@ -153,11 +153,31 @@ function initFunds(){
     receipt.elements.link.checked=!!b&&!b.completion;
     receipt.elements.link.disabled=!b||!!b.completion;
     if(b)write("receipt-link",p.name+" · 第"+b.ordinal+"批"+(b.completion?"已完成，本次仅记入账本":"，按实付金额扣减预算"));
+    const matches=data.matches.filter(m=>m.order_id===o.id);
+    const choice=$("match-choice");
+    $("receipt-match").hidden=!matches.length;
+    choice.replaceChildren(...matches.map(m=>new Option("#"+m.trade_id+"　"+m.at+"　实付 "+cash(m.cash)+"　"+m.external_id,m.trade_id)),
+      new Option("新建成交（确认是另一笔）",""));
+    choice.onchange=()=>{
+      const useExisting=!!choice.value;
+      receipt.querySelector(".fields").hidden=useExisting;
+      for(const input of receipt.querySelectorAll(".fields input"))input.disabled=useExisting;
+      receipt.querySelector("button[type=submit]").textContent=useExisting?"用已有流水确认":"确认入账";
+    };
+    choice.onchange();
     show(receipt);
   }
   receipt.onsubmit=e=>{
     e.preventDefault();
-    save(receipt,"orders/"+order.id+"/confirm",{...fields(receipt),link:receipt.elements.link.checked},"已确认份额并记入账本");
+    const key=Number($("match-choice").value);
+    if(key){
+      const m=data.matches.find(m=>m.order_id===order.id&&m.trade_id===key);
+      if(!confirm("将申购 #"+order.id+" 与成交 #"+key+" 关联。预留 "+cash(m.application)+"，实际支付 "+cash(m.cash)+"。确认已核对平台记录？"))return;
+      return save(receipt,"orders/"+order.id+"/match",{trade_id:key,accept_difference:true,link:receipt.elements.link.checked},"已核对成交并释放预留");
+    }
+    const distinct=!$("receipt-match").hidden;
+    if(distinct&&!confirm("确认这笔申购没有对应现有流水，仍要新建？"))return;
+    save(receipt,"orders/"+order.id+"/confirm",{...fields(receipt),distinct,link:receipt.elements.link.checked},"已确认份额并记入账本");
   };
   return {render,subscribe};
 }
