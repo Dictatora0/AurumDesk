@@ -106,6 +106,14 @@ def record_return(db, period_id, trade_id, sequence, amount, reason):
     )
 
 
+def first_period_start(db):
+    return db.execute("SELECT min(at) FROM budget_periods").fetchone()[0]
+
+
+def eligible_sale(entry, first):
+    return entry["side"] == "sell" and (first is None or entry["at"] >= first)
+
+
 def reconcile_returns(db, sequence, original):
     """Clamp previously approved credits, newest period first. Never re-credit on a later increase."""
     rows = db.execute(
@@ -119,7 +127,13 @@ def reconcile_returns(db, sequence, original):
         WHERE sequence=? AND state='active' AND side='sell'""",
         (sequence,),
     ).fetchone()
-    proceeds = cash(json.loads(current["data"])) if current else ZERO
+    sale = json.loads(current["data"]) if current else None
+    if sale and eligible_sale(sale, first_period_start(db)):
+        proceeds = cash(sale)
+        reason = "更正冲回"
+    else:
+        proceeds = ZERO
+        reason = "卖出更正至首个预算周期前，冲回回补" if sale else "撤销冲回"
     by_period = defaultdict(D)
     for row in rows:
         by_period[row["period_id"]] += D(row["amount"])
@@ -135,13 +149,13 @@ def reconcile_returns(db, sequence, original):
                 current["id"] if current else original,
                 sequence,
                 -remove,
-                "更正冲回" if current else "撤销冲回",
+                reason,
             )
             excess -= remove
 
 
 def period_basis(db, entries, start, history):
-    first = db.execute("SELECT min(at) FROM budget_periods").fetchone()[0] or start
+    first = first_period_start(db) or start
     prior_buys = sum(
         (
             D(e["cash"])
@@ -201,13 +215,11 @@ def summary(db, entries=None):
             active_credit[r["sequence"]] += D(r["amount"])
     buys = []
     sales = []
-    first = db.execute("SELECT min(at) FROM budget_periods").fetchone()[0]
+    first = first_period_start(db)
     for e in entries:
         if e["side"] == "buy" and period and e["at"] >= period["at"]:
             buys.append({k: e[k] for k in ("id", "name", "channel", "at", "cash")})
-        if e["side"] == "sell" and (
-            not first or e["at"] >= first or credited[e["sequence"]]
-        ):
+        if eligible_sale(e, first):
             applied = credited[e["sequence"]]
             sales.append(
                 dict(

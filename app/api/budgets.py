@@ -198,6 +198,8 @@ def allocate(q: Basket):
             group = batch["plan_id"]
             cap = max(D(0), min(D(batch["available"]), available, groups[group]))
             step = number(line.step, "最小单位")
+            if batch["asset"].startswith("etf:"):
+                check(step % 1 == 0, "场内基金须按整份核对交易单位")
             price = number(line.price, "假设报价")
             fees = Fees(line.model_dump())
             quantity = fees.maximum(price, step, cap)

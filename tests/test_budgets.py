@@ -108,6 +108,47 @@ def test_partial_correction_reverse_and_retry(c):
     assert read(c)["balance"] == "500.00"
 
 
+@pytest.mark.parametrize("renew", [False, True])
+def test_sale_moved_before_first_period_loses_all_credits(c, renew):
+    post(c, T, entry=trade("opening", "500", "2026-01-01"))
+    post(c, B + "/periods", at="2026-02-01", amount="500")
+    sale = trade("sell", "1000", "2026-02-03")
+    key = post(c, T, entry=sale)["id"]
+    path = B + "/replenishments"
+    post(c, path, trade_id=key, amount="200")
+    if renew:
+        post(c, B + "/periods", at="2026-03-01", amount="500")
+        assert read(c)["sales"][0]["remaining"] == "800.00"
+        post(c, path, trade_id=key, amount="50")
+
+    def move(trade_id, at):
+        r = c.put(
+            T + f"/{trade_id}",
+            json=dict(version=read(c)["version"], entry=dict(sale, at=at)),
+        )
+        assert r.status_code == 200, r.text
+        return next(t["id"] for t in c.get(T).json()["items"] if t["side"] == "sell")
+
+    early = move(key, "2026-01-31")
+    state = read(c)
+    assert state["sales"] == []
+    assert state["balance"] == "500.00" and state["replenished"] == "0.00"
+    assert state["prior_delta"] == ("-200.00" if renew else "0.00")
+    reversals = [r for r in state["history"] if r["trade_id"] == early]
+    assert sorted(r["amount"] for r in reversals) == (
+        ["-200.00", "-50.00"] if renew else ["-200.00"]
+    )
+    assert all(r["reason"] for r in reversals)
+    post(c, path, 409, trade_id=early, amount="800")
+
+    restored = move(early, "2026-02-01")
+    restored_state = read(c)
+    assert restored_state["sales"][0]["remaining"] == "1000.00"
+    assert restored_state["history"] == state["history"]
+    post(c, path, trade_id=restored, amount="100")
+    assert read(c)["balance"] == "600.00"
+
+
 def test_competing_windows_never_overfill(c):
     setup(c)
     post(c, T, entry=trade())
@@ -220,6 +261,37 @@ def test_shared_envelope_allocation_has_no_side_effect(c):
     ]
     assert r.json()["remaining"] == "2.00"
     assert read(c)["version"] == v
+
+
+@pytest.mark.parametrize(
+    "asset,step,quantity",
+    [
+        ("etf:518880:", "0.1", None),
+        ("etf:518880:", "1.0", "16"),
+        ("gold", "0.1", "16.6"),
+    ],
+)
+def test_basket_enforces_whole_shares_only_for_etf(c, asset, step, quantity):
+    post(c, B + "/periods", at="2026-01-01", amount="100")
+    pid = post(
+        c,
+        P,
+        asset=asset,
+        name="买入",
+        reference="7",
+        batches=[dict(target="6", budget="100")],
+    )["id"]
+    post(c, B + "/limits", plan_id=pid, amount="100")
+    state = read(c)
+    line = dict(batch_id=state["batches"][0]["id"], price="6", step=step, fee="0")
+    r = c.post(B + "/allocate", json=dict(version=state["version"], items=[line]))
+    if quantity is None:
+        assert r.status_code == 422, r.text
+        assert "整份" in r.json()["detail"]
+    else:
+        assert r.status_code == 200, r.text
+        assert r.json()["items"][0]["quantity"] == quantity
+    assert read(c) == state
 
 
 def test_basket_uses_commission_floor_and_band_same_as_single_preview(c):
