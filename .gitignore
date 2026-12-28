@@ -23,8 +23,12 @@ env/
 .env
 .env.*
 !.env.example
-monitor.instance
+*.instance
 monitor.lock
+*.manage.lock
+*.managed.json
+*.preview.log
+*.preview.log.1
 *.db-journal
 *.db-wal
 *.db-shm
@@ -38,7 +42,7 @@ logs/*.json
 
 # Runtime databases and backups
 data/*.db
-monitor.db
+*.db
 data/backups/
 
 # Misc temporary artifacts

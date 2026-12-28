@@ -26,6 +26,17 @@ def client(endpoint=None):
     return call
 
 
+def open_dashboard(endpoint, view="monitor"):
+    import webbrowser
+
+    if view not in {"today", "monitor", "review", "ledger", "funds"}:
+        raise ValueError("不支持的页面")
+    ticket = client(endpoint)("/native/ticket", "POST")["ticket"]
+    url = f"http://127.0.0.1:{endpoint['port']}/?open=menu&view={view}#{ticket}"
+    if not webbrowser.open(url):
+        raise OSError("浏览器未打开。请检查默认浏览器后重试。")
+
+
 if __name__ == "__main__":
     endpoint = existing()
     if not endpoint:
@@ -58,7 +69,4 @@ if __name__ == "__main__":
         if "测试通知" in item["title"]:
             print("测试回执", item["id"], item["status"], item["attempts"])
     if "--open" in sys.argv:
-        import webbrowser
-
-        ticket = call("/native/ticket", "POST")["ticket"]
-        webbrowser.open(f"http://127.0.0.1:{endpoint['port']}/?open=menu#{ticket}")
+        open_dashboard(endpoint)
