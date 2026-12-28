@@ -129,12 +129,23 @@ async function detail(id){
   const outcome=async q=>{await api("decisions/"+id+"/outcomes",q);await detail(id);};
   const defer=button("记录暂缓",run(()=>outcome({reason:reason.value}),saved.querySelector(".error")),"");
   defer.id="defer-save";content.append(reason,defer);
-  const trades=(await api("transactions")).items.filter(t=>t.key===r.original.asset&&t.side===r.original.side);
+  const query="transactions/candidates?"+new URLSearchParams({asset:r.original.asset,side:r.original.side});
+  const result=await api(query);
+  const trades=result.items;
   if(!log.isConnected)return;
   if(trades.length){
     const choice=el("select");choice.id="link-trade";choice.setAttribute("aria-label","选择已有流水");
     choice.append(new Option("选择本人已登记的成交",""),...trades.map(t=>new Option("#"+t.id+"　"+t.at+"　"+t.channel+"　"+money(t.cash),t.id)));
-    content.append(choice,button("关联已登记成交",run(async()=>{
+    const more=button("加载更早的成交",run(async()=>{
+      const offset=choice.options.length-1;
+      const extra=await api(query+"&offset="+offset);
+      if(extra.version!==result.version)throw Error("账本已变化，请刷新后重试");
+      if(choice.options.length-1!==offset)return;
+      choice.append(...extra.items.map(t=>new Option("#"+t.id+"　"+t.at+"　"+t.channel+"　"+money(t.cash),t.id)));
+      more.hidden=choice.options.length-1>=extra.total;
+    },saved.querySelector(".error")));
+    more.hidden=trades.length>=result.total;
+    content.append(choice,more,button("关联已登记成交",run(async()=>{
       if(choice.value&&confirm("确认这笔成交对应当前判断？"))await outcome({trade_id:+choice.value});
     },saved.querySelector(".error")),""));
   }

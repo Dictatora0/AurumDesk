@@ -20,6 +20,7 @@ from app.collectors.markets import (
 )
 from app.collectors.global_gold import GlobalGoldCollector
 from app.local_store import connect, preference
+from app.market_quality import assess, conversion
 from app.monitoring.events import evaluate, dispatch
 from app.monitoring.plan_alerts import evaluate_plans
 from app.monitoring.recovery import disconnected, record_feeds, native_meta
@@ -29,18 +30,13 @@ from config import settings
 def current(db, symbol):
     return db.execute(
         """SELECT q.* FROM market_state m JOIN quotes q ON q.id=m.quote_id
-        WHERE m.symbol=?""",
+        WHERE m.symbol=? AND m.symbol=q.symbol""",
         (symbol,),
     ).fetchone()
 
 
 def fresh(row, now):
-    return (
-        row is not None
-        and row["quality"] == "ok"
-        and 0 <= now - row["ts"] <= TTL[row["symbol"]]
-        and not closed(row["symbol"], now)
-    )
+    return row is not None and assess(row["symbol"], row, now)["eligible"]
 
 
 def paired(left, right, now):
@@ -56,7 +52,7 @@ def comparable_spread(dom, spot, fx, converted, at):
             not row
             or row["symbol"] != symbol
             or row["quality"] != "ok"
-            or row["received"] > at
+            or not row["ts"] <= row["received"] <= at
             or not 0 <= at - row["ts"] <= TTL[symbol]
         ):
             return None
@@ -67,6 +63,7 @@ def comparable_spread(dom, spot, fx, converted, at):
         or converted["spot_id"] != spot["id"]
         or converted["fx_id"] != fx["id"]
         or converted["ts"] != max(spot["ts"], fx["ts"])
+        or converted["received"] < max(spot["received"], fx["received"])
     ):
         return None
     return dict(
@@ -81,8 +78,25 @@ def comparable_spread(dom, spot, fx, converted, at):
     )
 
 
+def recent_roll(db, old, now):
+    """Retain the monotonic roll check while a conflicting month is recent.
+
+    A wrong month is diagnostic only. Never make it the accepted quote or
+    allow it to lock out the monitored month indefinitely.
+    """
+    if not old or fresh(old, now):
+        return None
+    return db.execute(
+        """SELECT * FROM quotes WHERE id>? AND symbol=? AND quality='wrong_contract'
+           AND ts BETWEEN ? AND ? AND received<=? AND contract>?
+           ORDER BY id DESC LIMIT 1""",
+        (old["id"], FUT, now - TTL[FUT], now, now, old["contract"]),
+    ).fetchone()
+
+
 def accept(db, tick, now):
     old = current(db, tick.symbol)
+    roll = recent_roll(db, old, now) if tick.symbol == FUT else None
     quality = "ok"
     if tick.ts > now:
         quality = "future"
@@ -92,8 +106,12 @@ def accept(db, tick, now):
         or closed(tick.symbol, tick.ts)
     ):
         quality = "delayed"
-    elif old and tick.symbol == FUT and tick.contract < old["contract"]:
+    elif old and tick.symbol == FUT and tick.contract < (roll or old)["contract"]:
         quality = "expired_contract"
+    elif tick.symbol == FUT and (
+        tick.contract != contract_for(now) or tick.contract != contract_for(tick.ts)
+    ):
+        quality = "wrong_contract"
     elif old and tick.contract == old["contract"] and tick.ts <= old["ts"]:
         if tick.ts == old["ts"] and tick.price == old["price"] and tick.symbol != CNY:
             return None
@@ -174,6 +192,7 @@ def project_domestic(db, q, converted):
 def ingest(ticks, errors=None, now=None):
     now = int(time.time()) if now is None else now
     changes = {}
+    errors = dict(errors or {})
     if len({t.symbol for t in ticks}) != len(ticks) or any(
         t.symbol == CNY for t in ticks
     ):
@@ -182,15 +201,32 @@ def ingest(ticks, errors=None, now=None):
         after = int(preference(db, "live_after", "0"))
         offline = disconnected(db, now)
         for t in ticks:
-            if offline or (t.ts < after and not closed(t.symbol, now)):
+            if (
+                offline
+                or t.symbol in errors
+                or (t.ts < after and not closed(t.symbol, now))
+            ):
                 continue
             q = accept(db, t, now)
             if q:
                 changes[t.symbol] = q
         spot, fx = current(db, SPOT), current(db, FX)
-        inputs_ok = not set(errors or {}).intersection({FX, SPOT}) and paired(
-            spot, fx, now
-        )
+        # A rejected leg is not a successful refresh. Only an exact repeated
+        # observation can certify its cached counterpart in this round.
+        for tick in ticks:
+            if (
+                tick.symbol not in (SPOT, FX)
+                or tick.symbol in changes
+                or closed(tick.symbol, now)
+            ):
+                continue
+            cached = spot if tick.symbol == SPOT else fx
+            if not cached or (tick.ts, tick.price) != (cached["ts"], cached["price"]):
+                errors.setdefault(tick.symbol, "现货或汇率报价未通过校验")
+        failures = feed_errors(db)
+        failures.difference_update(t.symbol for t in ticks)
+        failures.update(errors)
+        inputs_ok = not failures.intersection({FX, SPOT}) and paired(spot, fx, now)
         inputs_ok = inputs_ok and min(spot["ts"], fx["ts"]) >= after
         if (SPOT in changes or FX in changes) and inputs_ok:
             value = GlobalGoldCollector.convert_to_cny_per_gram(
@@ -227,16 +263,16 @@ def ingest(ticks, errors=None, now=None):
         for group, triggers in groups.items():
             dispatch(db, now, group, triggers)
         # Throttle off-hours requests even when a duplicate quote is discarded.
-        attempted = sorted({t.symbol for t in ticks}.union(errors or {}))
+        attempted = sorted({t.symbol for t in ticks}.union(errors))
         db.executemany(
             "INSERT OR REPLACE INTO preferences VALUES(?,?)",
             [("polled:" + name, str(now)) for name in attempted],
         )
-        record_feeds(db, attempted, changes, errors or {}, now, after)
+        record_feeds(db, attempted, changes, errors, now, after)
         status = dict(
             attempted=attempted,
             updated=list(changes),
-            errors=errors or {},
+            errors=errors,
             pid=os.getpid(),
             native=json.dumps(native_meta(db))
             if preference(db, "native")
@@ -249,6 +285,12 @@ def ingest(ticks, errors=None, now=None):
     return {symbol: dict(row) for symbol, row in changes.items()}
 
 
+def feed_errors(db):
+    # A successful poll of another symbol does not resolve this feed's outage.
+    feeds = json.loads(preference(db, "feed_status", "{}"))
+    return {key for key, status in feeds.items() if status.get("error")}
+
+
 def snapshot(db, now=None, *, pulse=None):
     now = int(time.time()) if now is None else now
     latest = db.execute("SELECT * FROM cycles ORDER BY id DESC LIMIT 1").fetchone()
@@ -258,46 +300,31 @@ def snapshot(db, now=None, *, pulse=None):
     meta = pulse if pulse is not None else native_meta(db)
     connected = 0 <= now - meta.get("at", 0) <= 15
     offline = connected and meta.get("network") == "offline"
-    for symbol, unit in UNITS.items():
+    failures = feed_errors(db).union(status.get("errors", {}))
+    for symbol in UNITS:
         row = current(db, symbol)
+        if symbol == FUT:
+            row = recent_roll(db, row, now) or row
         if not row:
             row = db.execute(
-                "SELECT * FROM quotes WHERE symbol=? AND quality='delayed' ORDER BY ts DESC LIMIT 1",
+                """SELECT * FROM quotes WHERE symbol=? AND quality IN ('delayed','wrong_contract')
+                   ORDER BY ts DESC LIMIT 1""",
                 (symbol,),
             ).fetchone()
-        state = "live" if fresh(row, now) else "stale" if row else "missing"
-        if row and row["ts"] < after:
-            state = "stale"
-        if row and row["symbol"] == FUT and row["contract"] != contract_for(now):
-            state = "stale"
-        if closed(symbol, now):
-            state = "closed"
-        elif offline or symbol in status.get("errors", {}):
-            state = "error"
-        items[symbol] = {
-            **(dict(row) if row else {}),
-            "symbol": symbol,
-            "state": state,
-            "unit": unit,
-        }
+        items[symbol] = assess(
+            symbol, row, now, after=after, offline=offline, error=symbol in failures
+        )
 
-    def comparable(a, b):
-        return a["state"] == b["state"] == "live" and abs(a["ts"] - b["ts"]) <= SKEW
-
-    cny = items[CNY]
-    if (
-        not comparable(items[SPOT], items[FX])
-        or cny["state"] != "live"
-        or cny.get("spot_id") != items[SPOT].get("id")
-        or cny.get("fx_id") != items[FX].get("id")
-    ):
-        cny["state"] = "unavailable"
+    cny = items[CNY] = conversion(items)
     spread = premium = None
-    if comparable(items[DOM], cny):
+    spread_reason = items[DOM]["reason"] or cny["reason"]
+    if items[DOM]["eligible"] and cny["eligible"]:
         pair = comparable_spread(items[DOM], items[SPOT], items[FX], cny, now)
         if pair:
             spread = pair["value"]
             premium = 100 * spread / cny["price"]
+        else:
+            spread_reason = f"国内价、现货与汇率相差超过 {SKEW} 秒"
     last = db.execute(
         "SELECT id,title,status,created,updated FROM outbox ORDER BY id DESC LIMIT 1"
     ).fetchone()
@@ -315,6 +342,7 @@ def snapshot(db, now=None, *, pulse=None):
         errors=status.get("errors", {}),
         items=items,
         spread=spread,
+        spread_reason=spread_reason,
         premium=premium,
         start=preference(db, "start", "23:00"),
         end=preference(db, "end", "07:00"),

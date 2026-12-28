@@ -358,7 +358,9 @@ with (
             page.get_by_text("700 元/克").first.wait_for()
             page.locator("#rules-body tr:last-child").get_by_text("已启用").click()
             page.locator("#rules-body tr:last-child").get_by_text("已暂停").wait_for()
-            page.locator("#test").click()
+            with page.expect_response("**/api/v2/test") as delivery:
+                page.locator("#test").click()
+            assert delivery.value.ok
             assert (
                 json.load(
                     opener.open(
@@ -424,18 +426,29 @@ with (
             page.locator("#confirm-import").click()
             page.locator("#import-modal").wait_for(state="hidden")
             page.locator("#holdings").get_by_text(
-                "¥9,315.00", exact=True
+                "¥9,415.00", exact=True
             ).first.wait_for()
-            assert "140.00" in page.locator("#realized").inner_text()
+            assert "240.00" in page.locator("#realized").inner_text()
+            page.locator("#feedback").wait_for(state="hidden")
+            page.locator("#holdings").screenshot(path=str(work / "ledger-accounts.png"))
             page.screenshot(path=str(work / "ledger.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            bank = page.locator(".account-row").filter(has_text="银行").first
+            for action, direction, qty in (("买入", "buy", ""), ("卖出", "sell", "5")):
+                bank.get_by_role("button", name=action, exact=True).click(timeout=2500)
+                assert page.locator("#trade [name=channel]").input_value() == "银行"
+                assert page.locator("#trade [name=side]").input_value() == direction
+                assert page.locator("#trade [name=quantity]").input_value() == qty
+                page.keyboard.press("Escape")
+                page.locator("#trade-modal").wait_for(state="hidden")
+            page.locator("#feedback").wait_for(state="hidden")
             page.screenshot(path=str(work / "ledger-mobile.png"), full_page=True)
             page.locator("#rows").get_by_text("更正", exact=True).first.click()
             page.locator("#trade [name=fee]").fill("6")
             page.locator("#trade button[type=submit]").click()
             page.locator("#trade-modal").wait_for(state="hidden")
-            page.locator("#realized").filter(has_text="139.00").wait_for()
+            page.locator("#realized").filter(has_text="239.00").wait_for()
             page.set_viewport_size({"width": 1320, "height": 940})
             from openpyxl import load_workbook
             from io import BytesIO
@@ -490,7 +503,7 @@ with (
             page.wait_for_url("**/ledger")
             assert "AurumDesk" in page.title()
             assert page.locator("header .brand").inner_text().strip() == "AurumDesk"
-            page.locator("#realized").filter(has_text="139.00").wait_for()
+            page.locator("#realized").filter(has_text="239.00").wait_for()
             print("ledger ui and CSV/XLSX checks passed")
             page.goto(url + "/")
             page.wait_for_load_state("networkidle")
@@ -922,6 +935,25 @@ with (
                 "fetch('/api/v2/ledger').then(r=>r.json()).then(v=>v.version)"
             )
             assert not errors, errors
+            # An account with a quote but no holdings cannot borrow the other bank's grams.
+            current = page.request.get(url + "/api/v2/budgets").json()
+            invalid = page.request.post(
+                url + "/api/v2/transactions",
+                data=dict(
+                    version=current["version"],
+                    entry=dict(
+                        at=current["period"]["at"],
+                        kind="gold",
+                        quantity="1",
+                        side="sell",
+                        amount="705",
+                        fee="5",
+                        channel="测试银行",
+                        external_id="invalid-sale",
+                    ),
+                ),
+            )
+            assert invalid.status == 409 and "持仓" in invalid.text(), invalid.text()
             # Simulate an actual recorded sale in the private test ledger.
             original = page.evaluate("""async () => {
               const get=async()=> (await fetch('/api/v2/budgets')).json();
@@ -929,7 +961,7 @@ with (
               const r=await fetch('/api/v2/transactions',{method:'POST',
                 headers:{'Content-Type':'application/json'},body:JSON.stringify({
                 version:orig.version,entry:{at:orig.period.at,kind:'gold',quantity:'1',side:'sell',
-                  amount:'705',fee:'5',channel:'测试银行',external_id:'isolated-sale-1'}})});
+                  amount:'705',fee:'5',channel:'银行',external_id:'isolated-sale-1'}})});
               if(!r.ok)throw Error(await r.text());
               const sold=await get();
               if(sold.balance!==orig.balance)throw Error('自动回补');

@@ -5,7 +5,8 @@ from decimal import Decimal as D, localcontext
 
 from app.collectors.markets import SH, SKEW
 from app.ledger.core import check, money, number, plain
-from .personal_decision import CHANNEL_TTL
+from .decision_book import CHANNEL_TTL
+from app.ledger.settlement import settle
 
 
 def compare_channels(db, request, now):
@@ -51,7 +52,11 @@ def compare_channels(db, request, now):
                     return None
                 gross = D(money(D(price) * qty))
                 check(gross > 0, "成交金额不足一分")
-                result = gross + sign * number(fee, "总手续费", 2, True)
+                result = settle(
+                    "buy" if sign == 1 else "sell",
+                    gross,
+                    number(fee, "总手续费", 2, True),
+                ).cash
                 check(result >= 0, "手续费超过卖出金额")
                 return money(result)
 

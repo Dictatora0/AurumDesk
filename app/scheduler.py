@@ -313,7 +313,7 @@ def backup_database(backup_dir: Optional[str] = None) -> Optional[str]:
 
 
 def enqueue_signal(domestic):
-    from app.local_store import connect
+    from app.local_store import connect, next_public_id
     from app.monitoring.events import queue, quiet_period
     import time
     detector = SignalDetector()
@@ -326,8 +326,8 @@ def enqueue_signal(domestic):
             night = quiet_period(db, now)
             body = f"Au99.99 {domestic['price']:.2f} 元/克，查看分析依据"
             job = None if night else queue(db,now,"国内黄金 · 策略信号",body)
-            db.execute("""INSERT OR IGNORE INTO alert_events(at,rule,quote_id,contract,level,message,reason,night,notification)
-                VALUES(?,?,?,'',1,?,?,?,?)""",(now,"signal:"+str(signal[0]),domestic["id"],body,
+            db.execute("""INSERT OR IGNORE INTO alert_events(id,at,rule,quote_id,contract,level,message,reason,night,notification)
+                VALUES(?,?,?,?,'',1,?,?,?,?)""",(next_public_id(db, "alert_events"), now,"signal:"+str(signal[0]),domestic["id"],body,
                 "quiet" if night else "send",night,job))
 
 

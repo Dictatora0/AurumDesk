@@ -9,8 +9,6 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, PlainTextResponse, HTMLResponse
 
 TOKEN = secrets.token_urlsafe(40)
-_tickets = {}
-_sessions = {}
 
 
 def native(conn):
@@ -19,9 +17,12 @@ def native(conn):
     )
 
 
-def valid(conn):
+def valid(conn, port):
     host = conn.headers.get("host", "")
-    if host.split(":")[0] not in ("127.0.0.1", "localhost"):
+    if not port or not any(
+        host == f"{name}:{port}" or (port == 80 and host == name)
+        for name in ("127.0.0.1", "localhost")
+    ):
         return False
     origin = conn.headers.get("origin")
     if origin and origin != "http://" + host:
@@ -60,15 +61,23 @@ def ticket_target(params):
 class LocalAccess:
     def __init__(self, app):
         self.app = app
+        self.tickets = {}
+        self.sessions = {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         conn = HTTPConnection(scope)
         path = scope["path"]
-        allowed = valid(conn)
+        # Browsers share host cookies across ports. Bind both the cookie name
+        # and its server-side capability to the socket, including fallback ports.
+        port = scope["server"][1] if scope.get("server") else None
+        allowed = valid(conn, port)
         owner = native(conn)
-        session = _sessions.get(conn.cookies.get("gp_session"), 0) > time.monotonic()
+        cookie = f"gp_session_{port}"
+        session = (
+            self.sessions.get((port, conn.cookies.get(cookie)), 0) > time.monotonic()
+        )
         if scope["type"] == "websocket":
             if not (allowed and (owner or (session and conn.headers.get("origin")))):
                 return await send({"type": "websocket.close", "code": 1008})
@@ -96,22 +105,24 @@ class LocalAccess:
             )
         elif path == "/session" and scope["method"] == "POST":
             data = await Request(scope, receive).body()
-            if _tickets.pop(data.decode(errors="ignore"), 0) <= time.monotonic():
+            if self.tickets.pop((port, data), 0) <= time.monotonic():
                 response = PlainTextResponse("授权已过期", 403)
             else:
                 key = secrets.token_urlsafe(32)
-                _sessions[key] = time.monotonic() + 86400
-                response = JSONResponse({"ok": True})
+                self.sessions[port, key] = time.monotonic() + 86400
+                response = JSONResponse(
+                    {"ok": True}, headers={"Cache-Control": "no-store"}
+                )
                 response.set_cookie(
-                    "gp_session", key, httponly=True, samesite="strict", max_age=86400
+                    cookie, key, httponly=True, samesite="strict", max_age=86400
                 )
         elif owner and path == "/native/ticket" and scope["method"] == "POST":
-            for keys in (_tickets, _sessions):
+            for keys in (self.tickets, self.sessions):
                 for k in list(keys):
                     if keys[k] <= time.monotonic():
                         del keys[k]
             key = secrets.token_urlsafe(32)
-            _tickets[key] = time.monotonic() + 60
+            self.tickets[port, key.encode()] = time.monotonic() + 60
             response = JSONResponse(
                 {"ticket": key}, headers={"Cache-Control": "no-store"}
             )
@@ -134,7 +145,10 @@ class LocalAccess:
                             (b"referrer-policy", b"no-referrer"),
                             (
                                 b"content-security-policy",
-                                b"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; frame-ancestors 'none'",
+                                b"default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                b"img-src 'self' data:; connect-src 'self' ws://%s; "
+                                b"frame-ancestors 'none'"
+                                % conn.headers["host"].encode("ascii"),
                             ),
                         ]
                     )

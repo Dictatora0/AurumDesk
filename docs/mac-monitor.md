@@ -1,12 +1,12 @@
 # Mac 安装、行情监控与恢复
 
-[文档目录](README.md) · [个人使用指南](personal.md) · [开发与打包](development.md) · [当前版本验收](acceptance-1.7.md)
+[文档目录](README.md) · [个人使用指南](personal.md) · [开发与打包](development.md) · [当前版本验收](acceptance-1.8.md)
 
 **行情监控仍在试运行。** 2026-12-26 的七项场景中，设备恢复仍缺部分实机记录，正常交易夜的连续采集也待验证。关闭浏览器后，采集与已有提醒可继续运行。电脑睡眠或断网可能中断采集。
 
 ## 首次安装
 
-1. 1.7.3 的构建号为 12，应用清单声明最低系统为 macOS 13.0。当前构建适用于 Apple Silicon，采用本机临时签名，未经 Apple 公证。核对[归档与校验值](acceptance-1.7.md#173-归档校验)。
+1. 1.8.0 的构建号为 13，应用清单声明最低系统为 macOS 13.0。当前构建适用于 Apple Silicon，采用本机临时签名，未经 Apple 公证。核对[归档与校验值](acceptance-1.8.md#归档校验)。
 2. 首次安装时将解压后的 `AurumDesk.app` 放入 `~/Applications/` 后打开。应用常驻菜单栏，点金价选择「今日」。已有旧版用户先看下节。
 3. 确认应用打开的是预期工作库。空账本可以只看行情，之后再[登记期初或导入明细](ledger.md#第一次建立账本)。权限与测试提醒见[从菜单栏开始](#从菜单栏开始)。
 
@@ -19,7 +19,7 @@
 3. 仅在实际应用仍为 `~/Applications/GoldPrice.app`，且新名称尚未被占用时，可执行 `ln -s GoldPrice.app "$HOME/Applications/AurumDesk.app"`。后续升级时替换实际应用，保留链接。系统登录项可能仍显示 GoldPrice。
 4. 打开 AurumDesk，核对「登录时启动」和通知权限。从菜单进入看板，确认原记录可用。升级前的浏览器会话会失效。
 
-新旧版本共用应用标识 `local.goldprice.monitor` 和工作目录 `~/Library/Application Support/GoldPrice/`。1.6 和 1.7 系列共用 v9。旧库首次升级时会校验现有迁移版本和摘要。不支持 v9 的旧包只可搭配相应的旧库快照。请保留原目录，账本、计划和行情无需重新导入。
+新旧版本共用应用标识 `local.goldprice.monitor` 和工作目录 `~/Library/Application Support/GoldPrice/`。1.6 和 1.7 系列共用 v9，1.8 使用 v10。升级时先校验迁移版本和摘要，再备份和升级。旧包只能和对应版本的旧库快照搭配。请保留原目录，账本、计划和行情无需重新导入。
 
 ## 启动和停止
 
@@ -29,12 +29,16 @@
 
 | 在项目根目录执行 | 效果 |
 | --- | --- |
-| `./manage.sh app status` | 查看应用版本、实际路径和菜单栏进程状态。行情采集情况另见[运行自检](#查看运行自检) |
-| `./manage.sh app start` | 启动安装版，已运行时沿用当前实例 |
-| `./manage.sh app restart` | 等待正常退出，再从原路径启动 |
+| `./manage.sh app status` | 查看版本、构建号、实际路径和进程状态。有更新的安装版时显示可切换的版本。行情采集情况另见[运行自检](#查看运行自检) |
+| `./manage.sh app start` | 启动已安装的最新版。若运行着旧版，先校验新版再切换。已经是最新版时沿用原进程 |
+| `./manage.sh app restart` | 校验目标版本，等待菜单栏和后台退出，再启动已安装的最新版 |
 | `./manage.sh app stop` | 请求正常退出，重复执行不会启动应用 |
 
-脚本在 `~/Applications/` 和 `/Applications/` 中识别 AurumDesk 与 GoldPrice，并检查应用标识和链接指向。若运行的是构建目录里的副本或有多份应用同时运行，脚本会中止。请先从相应菜单栏退出多余的副本。
+脚本在 `~/Applications/` 和 `/Applications/` 中识别 AurumDesk 与 GoldPrice，核对应用标识并合并指向同一安装位置的链接。先按数字逐段比较版本号，版本相同再比较构建号。两者都相同时优先保留当前运行路径。使用旧登录项时仍建议在原路径升级，避免登录后启动另一份应用。
+
+若运行的是安装目录外的副本或有多份应用同时运行，请先从相应菜单栏退出多余的副本。新版签名校验失败时会保留正在运行的应用。旧后台仍占用工作库时会等待最多约 15 秒，超时则停止切换，请稍后再试。
+
+1.8 启动脚本会再等菜单栏成功取得后台响应，最多约 30 秒。失败时保留现场，不自动降级。详见[后台就绪检查与故障版本排除](mac-launch-recovery.md)。
 
 首次使用终端时，请先看[进入项目目录与常用命令速查](commands.md#常用命令速查)。查看仓库里的网页改动请用[独立预览](commands.md#预览最新网页)。
 
@@ -100,7 +104,9 @@
 | `backups/before-v1-*.db` | 从旧行情库首次迁移前的快照。原库保留 |
 | `backups/before-<步骤>-*.db` | 工作库升级前的快照，按第一项待执行的迁移命名 |
 
-工作库从 v1 到 v9 依次增加 `ledger`、`plans`、`funds`、`review`、`notifications`、`channels`、`budgets` 和 `decisions`。例如 v5 直接升到 v9 时，升级前快照名为 `before-notifications-*.db`。一次跨多个版本的升级只创建一份升级前快照。已是 v9 的工作库不会因 1.7.3 再生成迁移快照。
+工作库从 v1 到 v10 依次增加 `ledger`、`plans`、`funds`、`review`、`notifications`、`channels`、`budgets`、`decisions` 和 `accounts`。例如 v5 直接升到 v10 时，升级前快照名为 `before-notifications-*.db`。一次跨多个版本的升级只创建一份升级前快照。v9 升到 v10 时创建 `before-accounts-*.db`，再次启动 v10 不重复创建迁移快照。
+
+[重新建账](rebuild-book.md)有单独的备份、校验和恢复流程。换账后首先查看行情和监控设置，再核对[个人数据清单](acceptance-1.8.md#换账核对表)。
 
 ### 早期迁移核对
 

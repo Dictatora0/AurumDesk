@@ -2,7 +2,7 @@
 
 在 Mac 菜单栏查看国内、国际金价，收到提醒后核对渠道报价和预算，把实际成交记入本机账本，再按周复盘。应用不会向银行或券商提交委托。
 
-**Mac 版 1.7.3 · 构建 12 · SQLite 工作库 v9**　[使用指南](docs/personal.md) · [命令手册](docs/commands.md) · [文档目录](docs/README.md) · [开发与测试](docs/development.md) · [版本验收](docs/acceptance-1.7.md)
+**Mac 版 1.8.0 · 构建 13 · SQLite 工作库 v10**　[使用指南](docs/personal.md) · [命令手册](docs/commands.md) · [文档目录](docs/README.md) · [开发与测试](docs/development.md) · [版本验收](docs/acceptance-1.8.md)
 
 ## 开始使用
 
@@ -11,7 +11,9 @@
 3. 需要记账时，已有银行积存金可用[克数和均克价登记期初](docs/ledger.md#银行积存金示例)，有完整明细可以[导入交易](docs/ledger.md#导入-csv-和-excel)。同一份持仓只录一次。只看行情可以跳过这一步。
 4. 在「打开行情看板 → 提醒设置」添加规则，通过菜单栏「测试本机通知」核对横幅。关闭网页后，菜单栏应用仍可采集行情。
 
-**日常启停**　有项目源码时，可在访达双击[启动金衡.command](启动金衡.command)或[停止金衡.command](停止金衡.command)。这两个入口控制[已安装的菜单栏应用](docs/mac-monitor.md#启动和停止)，退出后将停止监控。
+**已有账本**　普通升级保留流水及原核算口径。新建账本按账户独立核算。同一银行开了多个账户时请分别命名。需要清空个人投资记录、保留行情与监控时，先读[备份并重新建账](docs/rebuild-book.md)。这项操作不会随升级自动执行。
+
+**日常启停**　有项目源码时，可在访达双击[启动金衡.command](启动金衡.command)运行[已安装的最新版](docs/mac-monitor.md#启动和停止)。双击[停止金衡.command](停止金衡.command)会退出当前菜单栏应用并停止监控。
 
 **查看最新源码**　在[准备好开发环境](docs/development.md#准备环境)后，执行 `./manage.sh start --open` 打开「今日」，执行 `./manage.sh stop` 结束[独立预览](docs/commands.md#预览最新网页)。预览默认联网查看公开行情，使用单独的账本。
 
@@ -34,6 +36,6 @@
 
 - 工作库位于 `~/Library/Application Support/GoldPrice/monitor.db`。旧目录名用于兼容已有账本。备份、恢复和升级前检查见[数据与恢复](docs/mac-monitor.md#数据与恢复)。
 - 账本和判断记录保存在本机。公开行情需要联网，网页服务只监听本机回环地址。请勿分享带授权的链接、`monitor.instance`、个人数据库或备份。
-- 当前构建面向 Apple Silicon，使用本机临时签名，未经 Apple 公证。开市跨夜、真实设备恢复和通知可见性仍有[待验证项目](docs/acceptance-1.7.md#仍待实机验证)。睡眠、断网或退出应用可能漏采。
+- 当前构建面向 Apple Silicon，使用本机临时签名，未经 Apple 公证。开市跨夜、真实设备恢复和通知可见性仍有[待验证项目](docs/acceptance-1.8.md#仍待实机验证)。睡眠、断网或退出应用可能漏采。
 
 旧版 GoldPrice 的部署说明、架构决策和早期设计已列入[历史资料](docs/README.md#历史资料)。

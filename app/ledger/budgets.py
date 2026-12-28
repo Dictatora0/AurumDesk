@@ -6,16 +6,14 @@ import json
 import time
 
 from . import plans, store
+from .settlement import receipt
 from .core import check, money, replay, when
 
 ZERO = D(0)
 
 
 def cash(entry):
-    if entry["basis"] == "net":
-        return D(entry["amount"])
-    sign = 1 if entry["side"] == "buy" else -1
-    return D(entry["amount"]) + sign * D(entry["fee"])
+    return receipt(entry).cash
 
 
 def candidates(order, entries, used):

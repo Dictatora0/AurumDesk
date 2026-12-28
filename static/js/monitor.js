@@ -134,12 +134,19 @@ function renderChart(){
     caption(byTime.get(time)||last);
   });
 }
+function quoteOrigin(q){
+  const parts=[q.source];
+  if(q.source_at)parts.push("报价 "+stamp(q.source_at));
+  if(q.known_at&&q.known_at!==q.source_at)parts.push("获知 "+stamp(q.known_at));
+  if(q.reason)parts.push(q.reason);
+  return parts.filter(Boolean).join(" · ");
+}
 function renderMarkets(s){
   const dom=s.items["Au99.99"];
   write("connection",s.at?"最近采集 "+stamp(s.at).replace(/^\d+\//,""):"等待首次采集");
   write("dom-state",labels[dom.state]);write("dom-price",value(dom.price));
   el("dom-state").dataset.state=dom.state;
-  write("dom-time",(dom.source||"等待国内报价")+(dom.ts?" · "+stamp(dom.ts):"")+(dom.state==="live"?"":" · 暂停国内提醒"));
+  write("dom-time",(quoteOrigin(dom)||"等待国内报价")+(dom.state==="live"?"":" · 暂停国内提醒"));
   el("markets").replaceChildren();
   const names={"XAU/USD":"国际现货","USD/CNY":"美元兑人民币","GC":"纽约期金","XAU/CNY":"国际折算"};
   for(const key of Object.keys(names)){
@@ -148,12 +155,12 @@ function renderMarkets(s){
     title.append(element("small",q.contract||key));
     head.append(title,element("span",labels[q.state],q.state));
     amount.append(element("strong",value(q.state==="unavailable"?null:q.price,key==="USD/CNY"?4:2)),element("small",q.unit));
-    const source=[q.source,q.ts&&stamp(q.ts)].filter(Boolean).join(" · ");
+    const source=quoteOrigin(q);
     box.append(head,amount,element("p",source||"等待同期有效报价"));
     el("markets").append(box);
   }
   write("spread",s.spread==null?"暂不可比":value(s.spread)+" 元/克");
-  write("premium",s.premium==null?"等待国内金价、国际现货和汇率同步更新":"国内溢价率 "+value(s.premium)+"%");
+  write("premium",s.premium==null?(s.spread_reason||"等待国内金价、国际现货和汇率同步更新"):"国内溢价率 "+value(s.premium)+"%");
 }
 const eventNames = {start:"菜单栏应用启动",sleep:"系统即将睡眠",wake:"系统唤醒",
   screen_off:"显示器熄屏",screen_on:"显示器亮屏",ac:"接入电源",battery:"切换至电池",
@@ -414,6 +421,7 @@ function quoteLine(box,q){
   box.append(element("strong",quoteText(q)));
   if(q?.day)box.append(element("p",q.day+" 净值 · 第 "+q.revision+" 版"));
   if(q?.ts)box.append(element("p",(q.day?"获知于 ":"")+stamp(q.known_at||q.ts)+" · "+q.source+" · 报价 #"+q.id));
+  if(q?.reason)box.append(element("p",q.reason));
 }
 function ruleText(spec){
   const mode={below:"价格 ≤ ",above:"价格 ≥ ",down:"跌幅 ≥ ",up:"涨幅 ≥ ",abs:"波动 ≥ ",

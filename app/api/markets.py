@@ -8,6 +8,7 @@ from app.access import valid_id
 from app.monitoring.recovery import (
     MacEvent,
     heartbeat,
+    native_write,
     runtime,
     remember_contact,
     contact_key,
@@ -290,7 +291,7 @@ def next_message(
     # A stale descriptor must not consume a notification or a transition.
     if pid is not None and pid != os.getpid():
         raise HTTPException(409, "后台已更新，请重新连接")
-    with connect(write=True) as db:
+    with native_write() as db:
         now = int(time.time())
         meta = dict(
             power=power,
@@ -309,19 +310,19 @@ def next_message(
         checkpoint = contact_key(db)
         answer = (claim(db, now) if settings.enable_notification else None) or {}
         if pid is not None:
+            # Prepare the menu in this transaction too. A failed query must
+            # roll back the handoff rather than leave a silent sending attempt.
             state = snapshot(db, now, pulse=meta)
             state["tasks"] = menu_tasks(db)
-            if network == "offline":
-                state["collection"] = "网络断开"
-            elif (
-                not state["at"]
-                or now - state["at"] > settings.collection_interval * 2 + 10
-            ):
-                state["collection"] = "等待采集恢复"
-            else:
-                state["collection"] = "行情源异常" if state["errors"] else "采集正常"
-            answer.update(pid=pid, markets=state)
     remember_contact(checkpoint, meta)
+    if pid is not None:
+        if network == "offline":
+            state["collection"] = "网络断开"
+        elif not state["at"] or now - state["at"] > settings.collection_interval * 2 + 10:
+            state["collection"] = "等待采集恢复"
+        else:
+            state["collection"] = "行情源异常" if state["errors"] else "采集正常"
+        answer.update(pid=pid, markets=state)
     if recovered and network != "offline":
         from app.scheduler import state
         from datetime import datetime
@@ -338,7 +339,7 @@ def record_result(
     detail: str = Query("", max_length=180),
     attempt: int | None = Query(None, ge=1, le=3),
 ):
-    with connect(write=True) as db:
+    with native_write() as db:
         return {
             "ok": acknowledge(
                 db, job, result, detail, int(time.time()), attempt=attempt

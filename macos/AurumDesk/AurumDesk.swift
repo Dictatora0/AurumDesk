@@ -55,11 +55,18 @@ struct Markets: Decodable, Equatable {
 }
 struct Job: Decodable { let pid: Int32?; let markets: Markets?; let id: Int?; let attempt: Int?; let title: String?; let body: String?; let plan_id: Int? }
 struct Ticket: Decodable { let ticket: String }
+private enum ServiceError: Error { case busy }
 
 @MainActor
 final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    #if AURUMDESK_REHEARSAL
+    // Test-only builds live next to their synthetic database. A production
+    // binary has no runtime override for this path or for its service.
+    let home = Bundle.main.bundleURL.deletingLastPathComponent()
+    #else
     // Keep the original data directory and bundle ID across the rename.
     let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/GoldPrice")
+    #endif
     var endpoint: Endpoint?
     var process: Process?
     var timer: Timer?
@@ -88,6 +95,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
     @Published var needsLoginApproval = false
     private let pathMonitor = NWPathMonitor()
     private var transitions = TransitionBuffer()
+    private var pendingReceipt: (peer: Endpoint, path: String)?
     private var requests = DashboardRequests()
     @Published private(set) var canRetry = false
     private var firstPowerCheck = true
@@ -145,6 +153,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
         pathMonitor.start(queue: DispatchQueue(label:"local.goldprice.path"))
         NotificationCenter.default.addObserver(self,selector:#selector(shutdown),
             name:NSApplication.willTerminateNotification,object:nil)
+        #if !AURUMDESK_REHEARSAL
         if !UserDefaults.standard.bool(forKey:"loginConfigured") {
             setLogin(true)
         }
@@ -155,6 +164,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                 _ = try? await center.requestAuthorization(options:[.alert,.sound])
             }
         }
+        #endif
         tick()
         timer = Timer.scheduledTimer(withTimeInterval:3, repeats:true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -162,12 +172,14 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
     }
 
     func setLogin(_ value: Bool) {
+        #if !AURUMDESK_REHEARSAL
         do {
             if value { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
             UserDefaults.standard.set(true,forKey:"loginConfigured")
         } catch { status = "请检查系统登录项" }
         refreshLogin()
+        #endif
     }
 
     private func refreshLogin() {
@@ -187,10 +199,16 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
         child.executableURL = Bundle.main.resourceURL!.appendingPathComponent("service/AurumDeskService")
         child.currentDirectoryURL = home
         var env = ProcessInfo.processInfo.environment
-        for name in ["DATABASE_PATH","GOLDPRICE_LEGACY","GOLDPRICE_OFFLINE","GOLDPRICE_HOME","PYTHONPATH","PYTHONHOME"] {
+        for name in ["DATABASE_PATH","GOLDPRICE_LEGACY","GOLDPRICE_OFFLINE","GOLDPRICE_PREVIEW","GOLDPRICE_HOME","PYTHONPATH","PYTHONHOME"] {
             env.removeValue(forKey:name)
         }
         env["GOLDPRICE_ENV_FILE"] = ""
+        #if AURUMDESK_REHEARSAL
+        env["GOLDPRICE_HOME"] = home.path
+        env["DATABASE_PATH"] = home.appendingPathComponent("monitor.db").path
+        env["GOLDPRICE_OFFLINE"] = "1"
+        env["ENABLE_NOTIFICATION"] = "false"
+        #endif
         env["GOLDPRICE_PARENT"] = String(ProcessInfo.processInfo.processIdentifier)
         child.environment = env
         let log = home.appendingPathComponent("startup.log")
@@ -216,8 +234,18 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
             req.httpBody = try JSONEncoder().encode(events)
         }
         let (data,res) = try await session.data(for:req)
+        if (res as? HTTPURLResponse)?.statusCode == 503 { throw ServiceError.busy }
         guard (res as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(type,from:data)
+    }
+
+    // Retry the attempt-specific receipt, never the system notification.
+    private func flushReceipt() async throws {
+        guard let receipt = pendingReceipt else { return }
+        if receipt.peer == endpoint {
+            _ = try await request(receipt.path, Job.self, post:true)
+        }
+        pendingReceipt = nil
     }
 
     func tick() {
@@ -233,6 +261,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                     endpoint = try JSONDecoder().decode(Endpoint.self,from:info)
                 }
                 guard let peer = endpoint else { throw URLError(.badURL) }
+                try await flushReceipt()
                 if abs(Date().timeIntervalSince(lastLoginCheck)) >= 30 { refreshLogin() }
                 let center = UNUserNotificationCenter.current()
                 let auth = await center.notificationSettings()
@@ -253,6 +282,7 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                 }
                 stamp = Date()
                 restarts = 0
+                LauncherProbe.respond(home:home, child:process, servicePID:peer.pid)
                 if generation == transitionCount && latest != markets { markets = latest }
                 if status != latest.collection { status = latest.collection }
                 openPending()
@@ -275,8 +305,13 @@ final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegat
                         } catch { result = "failed" }
                     } else { result = permission == "denied" ? "denied" : "failed" }
                     let attempt = job.attempt.map { "&attempt=\($0)" } ?? ""
-                    _ = try await request("/native/ack/\(id)?result="+result+attempt,Job.self,post:true)
+                    pendingReceipt = (peer, "/native/ack/\(id)?result="+result+attempt)
+                    try await flushReceipt()
                 }
+            } catch ServiceError.busy {
+                // The service is alive. Keep this batch for the next poll.
+                if abs(Date().timeIntervalSince(stamp)) > 15 { markets = nil }
+                status = "数据库正忙，稍后自动重试"
             } catch {
                 endpoint = nil
                 markets = nil

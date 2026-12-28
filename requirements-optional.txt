@@ -1,0 +1,5 @@
+# Optional adapters used by older integrations. Not required by the Mac app.
+pync==2.0.3
+redis==4.6.0
+apprise==1.10.0
+psycopg2-binary==2.9.9

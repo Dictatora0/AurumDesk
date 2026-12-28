@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 
 from app.collectors.markets import FUT
-from app.local_store import preference
+from app.market_quality import current_quote
 
 from .events import TEST_NOTIFICATION_TITLES, measure
 from .notifications import (
@@ -14,39 +14,9 @@ from .notifications import (
     event_rows,
     rule_problem,
 )
-from .recovery import disconnected
 
 
-def current_quote(db, symbol, markets, now):
-    if symbol in markets:
-        return markets[symbol]
-    if not symbol.startswith(("fund:", "etf:")):
-        return None
-    from app.funds import latest, local, session
-
-    q = latest(db, symbol)
-    if not q:
-        return None
-    healthy = db.execute(
-        "SELECT 1 FROM fund_feeds WHERE asset=? AND enabled AND error IS NULL",
-        (symbol,),
-    ).fetchone()
-    if q["day"]:
-        from datetime import date
-
-        valid = 0 <= (local(now).date() - date.fromisoformat(q["day"])).days <= 7
-    else:
-        valid = (
-            session(now)
-            and q["quality"] == "ok"
-            and 0 <= now - q["ts"] <= 120
-            and q["ts"] >= int(preference(db, "live_after", "0"))
-        )
-    valid = healthy and valid and not disconnected(db, now)
-    return dict(q, state="live" if valid else "stale", unit="元/份")
-
-
-def comparison(db, event, markets, now):
+def comparison(db, event, markets, now, *, read_only=False):
     spec = event["condition"]
     quote = event["quote"]
     current = dict(match=None, batches=[], quote=None)
@@ -55,8 +25,17 @@ def comparison(db, event, markets, now):
     q = current_quote(db, quote["symbol"], markets, now)
     current["quote"] = q
     reason = rule_problem(db, event, spec)
-    if not reason and (not q or q["state"] != "live"):
-        reason = "等待有效报价"
+    # A historical receipt can be checked against a corrected value for its
+    # own day. That correction cannot qualify a new decision or an alert.
+    revision = (
+        read_only
+        and q
+        and q.get("reason_code") == "revision"
+        and q["day"] == quote["day"]
+        and now <= q["expires_at"]
+    )
+    if not reason and not revision and (not q or q["state"] != "live"):
+        reason = (q and q.get("reason")) or "等待有效报价"
     if not reason and quote["symbol"] == FUT and q["contract"] != quote["contract"]:
         reason = "原合约已切换"
     if "batches" in spec:
@@ -222,7 +201,7 @@ def detail(db, now, *, job=None, event_id=None):
                 event["missing"].append("触发批次及阈值")
         if not event["quote"]:
             event["missing"].append("触发报价")
-        event["current"] = comparison(db, event, items, now)
+        event["current"] = comparison(db, event, items, now, read_only=True)
         events.append(event)
     filtered = annotate_events(db, events, now)
     history = attempts(db, job, now) if job else []

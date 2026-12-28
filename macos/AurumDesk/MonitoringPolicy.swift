@@ -1,5 +1,31 @@
 import Foundation
 
+// The launcher never needs the service descriptor or its credentials. Only
+// answer a fresh probe after a successful menu refresh from our own child.
+struct LauncherProbe: Decodable {
+    let request: UUID
+    let pid: Int32
+
+    private struct Reply: Encodable {
+        let request: UUID
+        let pid: Int32
+        let service: Int32
+        let bundle: String
+    }
+
+    static func respond(home: URL, child: Process?, servicePID: Int32) {
+        let probe = home.appendingPathComponent("monitor.probe")
+        guard let child, child.isRunning, child.processIdentifier == servicePID,
+              FileManager.default.fileExists(atPath:probe.path),
+              let data = try? Data(contentsOf:probe),
+              let query = try? JSONDecoder().decode(Self.self,from:data),
+              query.pid == ProcessInfo.processInfo.processIdentifier else { return }
+        let reply = Reply(request:query.request, pid:query.pid, service:servicePID,
+                          bundle:Bundle.main.bundleURL.resolvingSymlinksInPath().path)
+        try? JSONEncoder().encode(reply).write(to:home.appendingPathComponent("monitor.ready"), options:.atomic)
+    }
+}
+
 enum MonitoringPolicy {
     static func stayAwake(at clock:String, start:String, end:String, ac:Bool, enabled:Bool,
                           secondsSinceContact:TimeInterval) -> Bool {

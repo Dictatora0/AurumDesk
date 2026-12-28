@@ -112,17 +112,24 @@ function initPlans(){
     if(batchId&&[...box.options].some(o=>o.value===String(batchId)))box.value=batchId;
   }
   const tradeInfo=t=>"#"+t.id+"　"+t.at.slice(0,10)+"　"+(t.channel||"投资金")+"　"+t.quantity+" "+t.unit+" · "+cash(t.cash);
-  function openLinks(p,b){
+  async function openLinks(p,b){
+    const query=new URLSearchParams({asset:p.asset,side:"buy",batch_id:b.id});
+    let result;
+    try{
+      result=await api("transactions/candidates?"+query);
+      if(result.version!==data.version)throw Error("账本已变化，请刷新后重试");
+    }catch(e){inform(e.message,true);return;}
+    if(document.querySelector("dialog[open]"))return;
     linking=b;
     linkForm.querySelector(".error").textContent="";
     write("link-name",p.name+" · 第"+b.ordinal+"批");
     write("link-info","按含手续费的实付金额计入。解除关联只调整批次进度，保留原始流水。");
     const existing=$("linked-trades");
     existing.replaceChildren();
-    const trades=new Map(data.transactions.map(t=>[t.id,t]));
-    for(const id of b.trades){
+    for(const t of result.linked){
+      const id=t.id;
       const row=el("div",null,"line between");
-      row.append(el("span",tradeInfo(trades.get(id))),button("解除关联",()=>{
+      row.append(el("span",tradeInfo(t)),button("解除关联",()=>{
         if(!confirm("确认解除流水 #"+id+" 的关联？"))return;
         execute(linkForm,async()=>{
           await api("plans/batches/"+b.id+"/links/"+id+"?version="+data.version,"DELETE");
@@ -131,7 +138,21 @@ function initPlans(){
       }));
       existing.append(row);
     }
-    const eligible=data.transactions.filter(t=>t.key===p.asset&&t.side==="buy"&&!links.has(t.id));
+    const eligible=result.items;
+    const more=$("more-trades");
+    more.hidden=!!b.completion||result.total<=eligible.length;
+    more.onclick=async()=>{
+      more.disabled=true;
+      try{
+        const offset=available.options.length-1;
+        const extra=await api("transactions/candidates?"+query+"&offset="+offset);
+        if(linking!==b)return;
+        if(extra.version!==data.version)throw Error("账本已变化，请刷新后重试");
+        available.append(...extra.items.map(r=>new Option(tradeInfo(r),r.id)));
+        more.hidden=available.options.length-1>=extra.total;
+      }catch(e){linkForm.querySelector(".error").textContent=e.message;}
+      finally{more.disabled=false;}
+    };
     const hide=!!b.completion||!eligible.length;
     available.replaceChildren(new Option("选择一笔买入",""),...eligible.map(r=>new Option(tradeInfo(r),r.id)));
     $("choose-trade").hidden=available.disabled=linkForm.querySelector("[type=submit]").hidden=hide;

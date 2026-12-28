@@ -4,7 +4,9 @@ from collections import defaultdict
 from decimal import Decimal as D, localcontext
 import time
 
+from app.local_store import next_public_id
 from . import store
+from .settlement import receipt
 from .core import check, money, number, plain, replay, text, unit_cost
 from app.monitoring.plan_alerts import trim_pending
 
@@ -20,8 +22,15 @@ def create(db, name, reference, batches, asset="gold"):
         else price_for(asset, reference)
     )
     new = db.execute(
-        "INSERT INTO plans(asset,name,reference,created,version) VALUES(?,?,?,?,?)",
-        (asset, name, ref, int(time.time()), store.version(db) + 1),
+        "INSERT INTO plans(id,asset,name,reference,created,version) VALUES(?,?,?,?,?,?)",
+        (
+            next_public_id(db, "plans"),
+            asset,
+            name,
+            ref,
+            int(time.time()),
+            store.version(db) + 1,
+        ),
     ).lastrowid
     for ordinal, item in enumerate(batches, 1):
         target = (
@@ -35,8 +44,8 @@ def create(db, name, reference, batches, asset="gold"):
             else None
         )
         db.execute(
-            "INSERT INTO plan_batches(plan_id,ordinal,target,budget) VALUES(?,?,?,?)",
-            (new, ordinal, target, budget),
+            "INSERT INTO plan_batches(id,plan_id,ordinal,target,budget) VALUES(?,?,?,?,?)",
+            (next_public_id(db, "plan_batches"), new, ordinal, target, budget),
         )
     return dict(id=new, version=store.bump(db))
 
@@ -191,9 +200,7 @@ def markers(db):
     for e in entries:
         if e["side"] == "opening":
             continue
-        amount = D(e["amount"])
-        if e["basis"] == "net":
-            amount += D(e["fee"]) * (-1 if e["side"] == "buy" else 1)
+        amount = receipt(e).gross
         trades.append(
             dict(
                 id=e["id"],

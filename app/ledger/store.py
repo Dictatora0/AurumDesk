@@ -67,7 +67,36 @@ def gold_enabled(db):
     return preference(db, "ledger_gold") == "1"
 
 
+def account_mode(db):
+    return preference(db, "account_mode") == "1"
+
+
+def bind_accounts(db, entries, *, preview=False):
+    """The unique channel label acts as account alias, e.g. 工行·储蓄 or 工行·长期."""
+    if not account_mode(db):
+        return
+    ids = {}
+    for entry in entries:
+        name = entry["channel"]
+        if name not in ids:
+            row = db.execute(
+                "SELECT id FROM ledger_accounts WHERE name=?", (name,)
+            ).fetchone()
+            ids[name] = (
+                row[0]
+                if row
+                else -(len(ids) + 1)
+                if preview
+                else db.execute(
+                    "INSERT INTO ledger_accounts(name) VALUES(?)", (name,)
+                ).lastrowid
+            )
+        entry["account_id"] = ids[name]
+
+
 def insert(db, entry, previous=None, batch=None, line=None):
+    entry = entry.copy()
+    bind_accounts(db, [entry])
     sequence = (
         previous["sequence"]
         if previous
@@ -75,20 +104,25 @@ def insert(db, entry, previous=None, batch=None, line=None):
             "SELECT coalesce(max(sequence),0)+1 FROM ledger_entries"
         ).fetchone()[0]
     )
+    columns = "sequence,asset,at,side,data,created,previous,batch,line"
+    args = [
+        sequence,
+        entry["key"],
+        entry["at"],
+        entry["side"],
+        json.dumps(entry, ensure_ascii=False),
+        int(time.time()),
+        previous["id"] if previous else None,
+        batch,
+        line,
+    ]
+    # The migration harness also writes fixtures on old schemas.
+    if "account_id" in entry:
+        columns += ",account_id"
+        args.append(entry["account_id"])
+    placeholders = ",".join("?" for _ in args)
     row = db.execute(
-        """INSERT INTO ledger_entries(sequence,asset,at,side,data,created,previous,batch,line)
-        VALUES(?,?,?,?,?,?,?,?,?)""",
-        (
-            sequence,
-            entry["key"],
-            entry["at"],
-            entry["side"],
-            json.dumps(entry, ensure_ascii=False),
-            int(time.time()),
-            previous["id"] if previous else None,
-            batch,
-            line,
-        ),
+        f"INSERT INTO ledger_entries({columns}) VALUES({placeholders})", args
     )
     return row.lastrowid
 
@@ -170,7 +204,7 @@ def position(db):
     )
 
 
-def audit(db):
+def audit(db, limit=30, offset=0):
     return [
         {
             **json.loads(row["data"]),
@@ -184,6 +218,7 @@ def audit(db):
             "previous": row["previous"],
         }
         for row in db.execute(
-            "SELECT * FROM ledger_entries WHERE state!='active' ORDER BY changed DESC,id DESC"
+            "SELECT * FROM ledger_entries WHERE state!='active' ORDER BY changed DESC,id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
         )
     ]

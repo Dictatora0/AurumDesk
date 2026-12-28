@@ -4,6 +4,7 @@
   --gold:#865d17;--deep:#124c40;--pine:#102f2b;--amber:#f4d185;
 }
 body{background:var(--paper);color:var(--ink);letter-spacing:.01em}
+.preview-banner{background:var(--amber);color:var(--pine);text-align:center;font-size:13px;font-weight:600;padding:4px 10px}
 .wrap{width:min(1200px,93%);margin-inline:auto}
 header{background:var(--pine);color:#fffcf4}
 header .wrap,.brand,header nav,header a,.tools,.tools a,.title .actions button,.segments{display:flex;align-items:center}

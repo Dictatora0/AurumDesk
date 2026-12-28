@@ -69,7 +69,7 @@ function asset(item){
   const fields=[["剩余成本",item.cost==null?"未知":money(item.cost)],["基准市值",money(item.previous)+"　"+(item.base_day||"")],
     ["报价",item.price?item.price+"　"+item.source:"尚无可用报价"],["买入实付",money(item.buys)],["卖出实收",money(item.sells)]];
   if(item.channels)fields.push(["渠道克重",Object.entries(item.channels).map(([c,q])=>c+" "+q+" 克").join("，")+(item.unallocated?"　存在未分配流水":"")]);
-  if(item.flows.length)fields.push(["今日流水",item.flows.map(id=>"#"+id).join("、")]);
+  if(item.flows.length)fields.push([item.flow_count>30?"今日流水（最近 30 笔）":"今日流水",item.flows.map(id=>"#"+id).join("、")]);
   row.append(head,details(fields));
   if(item.lots?.length){
     const list=el("div");

@@ -38,6 +38,7 @@ def migrations():
         channel_schema,
         budget_schema,
         decision_schema,
+        account_schema,
     )
 
     # The order and SQL of a published version must never change.
@@ -50,6 +51,7 @@ def migrations():
         ("channels", channel_schema.DDL),
         ("budgets", budget_schema.DDL),
         ("decisions", decision_schema.DDL),
+        ("accounts", account_schema.DDL),
     )
 
 

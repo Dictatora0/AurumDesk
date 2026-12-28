@@ -90,6 +90,7 @@
   <section class="panel history">
     <div class="line between"><h2>交易流水</h2>
       <div class="line filters"><select id="filter" aria-label="筛选资产"><option value="">全部资产</option></select>
+      <select id="account-filter" aria-label="筛选账户" hidden></select>
       <select id="direction" aria-label="筛选方向"><option value="">全部方向</option><option value="opening">期初</option><option value="buy">买入</option><option value="sell">卖出</option></select></div>
     </div>
     <div class="scroll"><table>
@@ -98,7 +99,7 @@
     </table></div>
     <div id="no-rows" hidden>暂无交易记录</div>
     <div class="line between pager"><p id="count"></p><div><button id="prev">上一页</button> <button id="next">下一页</button></div></div>
-    <details><summary id="audit-label">更正与撤销记录</summary><div id="audit"></div></details>
+    <details><summary id="audit-label">更正与撤销记录</summary><div id="audit"></div><button class="link" type="button" id="more-audit" hidden>更早的记录</button></details>
     <details><summary id="batch-label">历史导入记录</summary><div id="batches"></div></details>
   </section>
 </main>
@@ -173,7 +174,7 @@
   <div class="line between"><h2 id="link-name">关联流水</h2><button class="close" type="button" aria-label="关闭">×</button></div>
   <p id="link-info"></p><div id="linked-trades"></div>
   <label id="choose-trade">可关联的同类买入<select id="available-trades" required></select></label>
-  <p id="no-trade"></p>
+  <p id="no-trade"></p><button type="button" id="more-trades" class="link" hidden>加载更早的买入</button>
   <p class="error" role="alert"></p>
   <div class="footer"><button class="close" type="button">关闭</button><button type="submit" class="primary">确认关联</button></div>
 </form></dialog>

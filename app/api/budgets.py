@@ -181,7 +181,8 @@ class Basket(Payload):
 def allocate(q: Basket):
     """What-if only. Never reserve funds from a collection of hypothetical fills."""
     from decimal import localcontext
-    from app.analyzers.personal_decision import Fees
+    from app.ledger.sizing import Fees
+    from app.ledger.settlement import settle
 
     with connect() as db, localcontext() as ctx:
         ctx.prec = 54
@@ -205,7 +206,7 @@ def allocate(q: Basket):
             quantity = fees.maximum(price, step, cap)
             gross = D(money(quantity * price))
             fee = fees.cost(gross) if quantity else D(0)
-            total = gross + fee
+            total = settle("buy", gross, fee).cash
             check(total <= cap, "费用超过剩余额度")
             available -= total
             groups[group] -= total

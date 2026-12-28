@@ -85,7 +85,7 @@ dl{display:grid;grid-template-columns:118px 1fr;gap:10px;padding-top:14px}
 dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
 [hidden]{display:none!important}
 @media(max-width:900px){
- .asset{grid-template-columns:1fr 1fr}.asset>div:first-child{grid-column:1/-1}.asset button{grid-row:1;grid-column:2;justify-self:end}
+ .asset{grid-template-columns:1fr 1fr}.asset>div:first-child{grid-column:1/-1}.asset>.line{justify-self:end}
  .figures{grid-template-columns:1fr 1fr}.figures>div{padding:0;border:none}.figures strong{font-size:19px}
 }
 @media(max-width:620px){
@@ -94,7 +94,7 @@ dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
  .summary,.panel,dialog{padding:17px}.overview{min-height:104px}
  #bullion{display:none}#value{font-size:33px}.figures{gap:13px}
  .asset{gap:10px}.asset>div:first-child{grid-column:1}
- .asset b{font-size:15px}.asset button{grid-column:2;grid-row:1}
+ .asset b{font-size:15px}.asset>.line{grid-column:2;grid-row:1;justify-content:end}
  .fields{gap:10px}.fields input,.fields select{padding:8px}
  .filters{gap:6px;max-width:100%}.filters select{max-width:49%}
  .quote-strip{gap:2px}.quote-strip p{max-width:73%;font-size:12px}
@@ -215,4 +215,17 @@ dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
   #trade .fields{gap:10px}
   #trade input,#trade select{padding:8px 6px}
   #trade .fields label{font-size:12px}
+}
+
+.account-list{grid-column:1/-1;background:var(--wash);border-radius:10px;padding:4px 14px}
+.account-row{display:grid;grid-template-columns:1.2fr .8fr 1fr 1fr 1fr auto auto;align-items:center;gap:10px;padding:7px 0;font-size:13px}
+.account-row+.account-row{border-top:1px solid var(--line)}
+.account-row strong{font-weight:600}
+.account-row span,.account-row strong{min-width:0;overflow-wrap:anywhere}
+.filters select{max-width:100%}
+@media(max-width:780px){
+ .account-row{grid-template-columns:1fr 1fr;gap:4px}
+ .account-row strong{grid-column:1/-1}
+ .account-row span:nth-child(odd){text-align:right}
+ .account-row button{background:white;min-height:36px;margin-top:4px}
 }

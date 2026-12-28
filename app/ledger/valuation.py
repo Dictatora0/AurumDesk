@@ -7,7 +7,7 @@ from decimal import Decimal as D, localcontext
 from app.collectors.markets import DOM, SH
 from app.market import snapshot
 from .core import number, when, check, text, money, plain, unit_cost, replay
-from . import store
+from . import store, projection
 
 
 def benchmark(db):
@@ -133,9 +133,12 @@ def asset(h, quote, reference):
     )
 
 
-def portfolio(db):
-    entries = store.active(db)
-    holdings = replay(entries)
+def portfolio(
+    db, *, book=None, asset_key=None, side=None, offset=0, limit=30, channel=None
+):
+    book = book or projection.read(db)
+    holdings = book.holdings
+    page = projection.transaction_page(book, asset_key, side, offset, limit, channel)
     ref = benchmark(db)
     quotes = {}
     for r in db.execute(
@@ -151,6 +154,18 @@ def portfolio(db):
     with localcontext() as ctx:
         ctx.prec = 54
         assets = [asset(h, quotes.get(key), ref) for key, h in holdings.items()]
+        if not store.account_mode(db):
+            for a in assets:
+                if a["kind"] == "gold":
+                    products = {
+                        (e.get("form"), e["channel"])
+                        for e in book.entries
+                        if e["kind"] == "gold"
+                    }
+                    if len(products) == 1:
+                        form, channel = products.pop()
+                        if form in ("bank", "online"):
+                            a["single_channel"] = dict(form=form, channel=channel)
         held = [a for a in assets if D(a["quantity"]) > 0]
         physical = [a for a in held if a["kind"] in ("gold", "jewelry")]
 
@@ -181,7 +196,15 @@ def portfolio(db):
         funds=funds,
         totals=totals,
         benchmark=ref,
-        transactions=list(reversed(entries)),
+        transactions=page["items"],
+        total=page["total"],
+        offset=page["offset"],
+        accounts=book.accounts(),
+        account_mode=store.account_mode(db),
+        openings={key: h.opening_id for key, h in holdings.items() if h.opening_id},
+        audit_total=db.execute(
+            "SELECT count(*) FROM ledger_entries WHERE state!='active'"
+        ).fetchone()[0],
         audit=store.audit(db),
         legacy=None if store.gold_enabled(db) else store.previous_position(db),
         imports=[

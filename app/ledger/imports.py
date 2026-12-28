@@ -20,6 +20,7 @@ from .core import (
     normalize,
     replay,
     duplicate_key,
+    position_key,
     money,
     SIDES,
     KINDS,
@@ -223,7 +224,7 @@ def parse(headers, rows, mapping):
 def reconcile(existing, items, replace):
     by_id = {(e["channel"], e["external_id"]): e for e in existing if e["external_id"]}
     known = {duplicate_key(e): e for e in existing}
-    openings = {e["key"]: e for e in existing if e["side"] == "opening"}
+    openings = {position_key(e): e for e in existing if e["side"] == "opening"}
     pending = []
     errors = []
     skipped = []
@@ -251,14 +252,14 @@ def reconcile(existing, items, replace):
         if ext[1]:
             by_id[ext] = e
         known[duplicate_key(e)] = e
-        opening = openings.get(e["key"])
+        opening = openings.get(position_key(e))
         if opening and e["at"] <= opening["at"]:
             if not replace or e["side"] == "opening":
                 errors.append(
                     f"第 {line} 行 · 与期初重叠，请选择核对替换或调整截止时间"
                 )
             else:
-                overlap[e["key"]] = opening
+                overlap[position_key(e)] = opening
         pending.append(item)
     replaced = []
     if errors:
@@ -271,9 +272,11 @@ def reconcile(existing, items, replace):
     try:
         for key, opening in overlap.items():
             prior = [
-                e for e in candidates if e["key"] == key and e["at"] <= opening["at"]
+                e
+                for e in candidates
+                if position_key(e) == key and e["at"] <= opening["at"]
             ]
-            h = replay(prior)[key]
+            h = replay(prior)[opening["key"]]
             cost = opening["amount"]
             label = f"第 {prior[0]['line']} 行起 · {opening['name']}"
             if D(opening["quantity"]) != h.quantity:
@@ -330,6 +333,7 @@ def preview(name, content, mapping, replace):
     mapped, items, errors = parse(headers, lines_in, mapping)
     now = int(time.time())
     with connect(write=True) as db:
+        store.bind_accounts(db, [item["entry"] for item in items], preview=True)
         todo, skip, replaced, conflicts = reconcile(store.active(db), items, replace)
         errors += conflicts
         answer = dict(

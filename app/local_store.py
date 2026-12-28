@@ -48,10 +48,10 @@ CREATE TABLE IF NOT EXISTS attempts(notification INTEGER REFERENCES outbox, at I
 
 
 @contextmanager
-def connect(path=None, *, write=False):
+def connect(path=None, *, write=False, timeout=10):
     path = Path(path or settings.database_path).resolve()
     db = sqlite3.connect(
-        path.as_uri() + "?mode=" + ("rw" if write else "ro"), uri=True, timeout=10
+        path.as_uri() + "?mode=" + ("rw" if write else "ro"), uri=True, timeout=timeout
     )
     db.row_factory = sqlite3.Row
     try:
@@ -213,3 +213,22 @@ def initialize(path, legacy=None):
 def preference(db, key, default=""):
     row = db.execute("SELECT value FROM preferences WHERE key=?", (key,)).fetchone()
     return row[0] if row else default
+
+
+# These pre-v10 tables have INTEGER PRIMARY KEY but no sqlite_sequence.
+# Allocate inside the caller's write transaction. Rebuild remembers the
+# highest public ID across books so an old URL cannot resolve to a new row.
+PUBLIC_TABLES = (
+    "alert_events",
+    "plans",
+    "plan_batches",
+    "decision_snapshots",
+    "reduction_goals",
+)
+
+
+def next_public_id(db, table):
+    if table not in PUBLIC_TABLES:
+        raise ValueError("未知的链接类型")
+    high = db.execute(f"SELECT coalesce(max(id),0) FROM {table}").fetchone()[0]
+    return max(high, int(preference(db, "prior_public_id", "0"))) + 1

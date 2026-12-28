@@ -1,6 +1,7 @@
 """Exact decimal inputs and deterministic chronological replay for a personal account."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from .settlement import receipt
 from datetime import datetime
 from decimal import Decimal, localcontext, ROUND_HALF_UP
 import re
@@ -224,19 +225,46 @@ class Holding:
     fees: D = ZERO
     last_trade: str = ""
     last_id: int = 0
+    accounts: dict = field(default_factory=dict)
+    pieces: dict = field(default_factory=dict)
+    opening_id: int | None = None
+    form: str = ""
+
+    def track_product(self, entry, qty):
+        if self.quantity == 0:
+            self.form = entry.get("form", "")
+        form = entry.get("form", "")
+        if form and self.form and form != self.form:
+            raise LedgerError(
+                "同一账户的投资金品种不同，请选择对应账户或另起账户名", 409
+            )
+        if self.form in ("coin", "bar") or form in ("coin", "bar"):
+            check(form == self.form, "请核对实物品种、件数和成色", 409)
+            pieces = int(entry["pieces"])
+            spec = (form, D(entry["purity"]), qty / pieces)
+            count = self.pieces.get(spec, 0) + (
+                -pieces if entry["side"] == "sell" else pieces
+            )
+            check(count >= 0, "卖出件数超过该品种、成色和克重的持仓", 409)
+            self.pieces[spec] = count
 
     def apply(self, e):
         qty = D(e["quantity"])
         fee = D(e["fee"])
-        gross = D(e["amount"]) if e["amount"] is not None else None
-        cash = gross
-        if e["basis"] == "gross" and gross is not None:
-            cash = gross - fee if e["side"] == "sell" else gross + fee
+        cash = receipt(e).cash
+        if e["side"] == "opening":
+            self.opening_id = e["id"]
+        if e.get("account_id") is not None and e["kind"] == "gold":
+            self.track_product(e, qty)
         e["cash"] = money(cash)
         e["profit"] = None
         e["transferred"] = None
         if e["side"] == "sell":
-            check(self.quantity >= qty, "卖出数量超过当时的持仓", 409)
+            if self.quantity < qty:
+                raise LedgerError(
+                    f"卖出数量超过当时的持仓，该账户还差 {plain(qty - self.quantity)} {e['unit']}",
+                    409,
+                )
             if self.cost is not None:
                 transferred = (
                     self.cost
@@ -270,6 +298,33 @@ class Holding:
         )
 
 
+def position_key(e):
+    # Jewelry has its own immutable item ID and can be redeemed at another shop.
+    return (e["key"], None if e["kind"] == "jewelry" else e.get("account_id"))
+
+
+def aggregate(positions):
+    """Keep the public instrument keys for prices and plans, after realizing each account."""
+    result = {}
+    for (key, account), pos in positions.items():
+        if account is None:
+            result[key] = pos
+            continue
+        h = result.setdefault(key, Holding(pos.asset))
+        h.accounts[pos.asset["channel"]] = pos
+        h.quantity += pos.quantity
+        h.fees += pos.fees
+        h.cost = None if h.cost is None or pos.cost is None else h.cost + pos.cost
+        h.realized = (
+            None
+            if h.realized is None or pos.realized is None
+            else h.realized + pos.realized
+        )
+        h.last_trade = max(h.last_trade, pos.last_trade)
+        h.last_id = max(h.last_id, pos.last_id)
+    return result
+
+
 def replay(entries):
     holdings = {}
     external = set()
@@ -278,7 +333,7 @@ def replay(entries):
     with localcontext() as ctx:
         ctx.prec = 54
         for entry in sorted(entries, key=lambda e: (e["at"], e["sequence"])):
-            key = entry["key"]
+            key = position_key(entry)
             h = holdings.setdefault(key, Holding(entry))
             ext = (entry["channel"], entry["external_id"])
             fingerprint = duplicate_key(entry)
@@ -312,4 +367,4 @@ def replay(entries):
                 raise LedgerError(
                     f"{where} · {entry['name']} · {err}", err.status
                 ) from err
-    return holdings
+        return aggregate(holdings)

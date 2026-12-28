@@ -186,14 +186,37 @@ def sync(start, end, refresh=False):
     return count
 
 
+def known_bars(db, at, *, start="0001-01-01", limit=-1):
+    """Newest first. Select the last revision already received at this instant."""
+    end = str(datetime.fromtimestamp(at, SH).date())
+    return db.execute(
+        """SELECT day,open,high,low,close,volume,source,available,revision FROM (
+            SELECT *,row_number() OVER(PARTITION BY day ORDER BY revision DESC) AS rn
+            FROM (SELECT * FROM daily_bars UNION ALL SELECT * FROM bar_revisions)
+            WHERE available<=? AND day BETWEEN ? AND ?
+        ) WHERE rn=1 ORDER BY day DESC LIMIT ?""",
+        (at, start, end, limit),
+    )
+
+
 def series(days):
-    start = (datetime.now(SH).date() - timedelta(days=days)).isoformat()
+    now = int(time.time())
+    start = (datetime.fromtimestamp(now, SH).date() - timedelta(days=days)).isoformat()
     with connect() as db:
         return [
-            dict(r)
-            for r in db.execute(
-                "SELECT * FROM daily_bars WHERE day>=? ORDER BY day", (start,)
+            dict(
+                r,
+                unit="元/克",
+                source_day=r["day"],
+                source_at=None,
+                known_at=r["available"],
+                expires_at=None,
+                eligible=False,
+                state="reference",
+                reason_code="daily_bar",
+                reason="官方日线仅供分析和估值",
             )
+            for r in reversed(known_bars(db, now, start=start).fetchall())
         ]
 
 

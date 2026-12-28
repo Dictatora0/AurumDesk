@@ -43,7 +43,11 @@ class Tick:
             self.symbol not in UNITS
             or not math.isfinite(self.price)
             or self.price <= 0
-            or not self.ts
+            or type(self.ts) is not int
+            or self.ts <= 0
+            or not isinstance(self.source, str)
+            or not self.source.strip()
+            or (self.symbol != FUT and self.contract != "")
         ):
             raise ValueError("价格、时间或单位无效")
         if self.symbol == FUT and not re.fullmatch(

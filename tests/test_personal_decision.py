@@ -45,9 +45,24 @@ NOW = int(datetime.fromisoformat("2026-06-18T10:00:00+08:00").timestamp())
 AT = "2026-06-18 10:00:00"
 ETF = "etf:518880:"
 FUND = "fund:000216:A"
-BUY = dict(side="buy", asset="gold", batch_id=1, channel="银行", quantity="2", step="1", fee="5")
+BUY = dict(
+    side="buy",
+    asset="gold",
+    batch_id=1,
+    channel="银行",
+    quantity="2",
+    step="1",
+    fee="5",
+)
 SELL = dict(
-    side="sell", asset="gold", goal_id=1, channel="银行", quantity="2", step="1", fee="5", sellable="3"
+    side="sell",
+    asset="gold",
+    goal_id=1,
+    channel="银行",
+    quantity="2",
+    step="1",
+    fee="5",
+    sellable="3",
 )
 
 
@@ -81,16 +96,29 @@ def market(price=694, offset=0):
 
 
 def quote(c, asset="gold", ask="697", bid="690", at=AT, channel="银行"):
-    post(c, "/api/v2/today/quotes", asset=asset, channel=channel, at=at, source="手填", ask=ask, bid=bid)
+    post(
+        c,
+        "/api/v2/today/quotes",
+        asset=asset,
+        channel=channel,
+        at=at,
+        source="手填",
+        ask=ask,
+        bid=bid,
+    )
 
 
 def trade(c, **data):
-    payload = dict(kind="gold", side="opening", at="2025-11-01", quantity="4", channel="银行")
+    payload = dict(
+        kind="gold", side="opening", at="2025-11-01", quantity="4", channel="银行"
+    )
     return post(c, "/api/v2/transactions", entry={**payload, **data})["id"]
 
 
 def goal(c, kind="price", value="680", asset="gold", channel="银行"):
-    return post(c, BASE + "/goals", asset=asset, channel=channel, kind=kind, value=value)["id"]
+    return post(
+        c, BASE + "/goals", asset=asset, channel=channel, kind=kind, value=value
+    )["id"]
 
 
 def history(c):
@@ -105,10 +133,13 @@ def test_price_capped_hypothetical_and_next_lot(c):
     assert r["executable_quantity"] is r["max_quantity"] is None
     assert "渠道未到价" in r["blockers"] and "仅为假设报价" in r["blockers"]
     assert r["scenario"]["cash"] == "-1399.00"
-    assert r["scenario"]["remaining"] == dict(total="101.00", plan="2601.00", batch="2601.00")
+    assert r["scenario"]["remaining"] == dict(
+        total="101.00", plan="2601.00", batch="2601.00"
+    )
     assert r["scenario"]["average_after"] == "699.5"
     assert any(
-        a["quantity"] == "3" and a["over_budget"] and a["cash"] == "-2096.00" for a in r["alternatives"]
+        a["quantity"] == "3" and a["over_budget"] and a["cash"] == "-2096.00"
+        for a in r["alternatives"]
     )
     assert not history(c)
     assert not c.get("/api/v2/transactions").json()["items"]
@@ -123,12 +154,25 @@ def test_live_inputs_pending_capacity_and_nonmonotone_fee_bands(c):
     assert post(c, **BUY, price="697")["max_quantity"] is None
     q = dict(BUY, quantity="2.1")
     assert "交易单位" in str(post(c, **q)["blockers"])
-    r = post(c, **BUY, rate="1", minimum_fee="20", tiers=[dict(from_amount="1000", fee="100")])
+    r = post(
+        c,
+        **BUY,
+        rate="1",
+        minimum_fee="20",
+        tiers=[dict(from_amount="1000", fee="100")],
+    )
     assert r["scenario"]["fee"] == "120.00"
     assert r["executable_quantity"] is None and r["hypothetical_max"] == "1"
     r = post(c, **dict(BUY, fee="900"), tiers=[dict(from_amount="1300", fee="1")])
     assert r["executable_quantity"] == r["max_quantity"] == "2"
-    post(c, "/api/v2/funds/orders", asset=FUND, amount="200", at="2026-05-01", channel="银行")
+    post(
+        c,
+        "/api/v2/funds/orders",
+        asset=FUND,
+        amount="200",
+        at="2026-05-01",
+        channel="银行",
+    )
     r = post(c, **BUY)
     assert r["balances"]["available"] == "1300.00"
     assert r["hypothetical_max"] == "1" and r["executable_quantity"] is None
@@ -196,7 +240,14 @@ def test_etf_uses_own_market_and_pending_fund_not_an_opening_position(c):
     from app.funds import record
 
     trade(c, kind="etf", code="518880", quantity="300", amount="900")
-    post(c, "/api/v2/funds/orders", asset=FUND, amount="200", at="2026-05-01", channel="银行")
+    post(
+        c,
+        "/api/v2/funds/orders",
+        asset=FUND,
+        amount="200",
+        at="2026-05-01",
+        channel="银行",
+    )
     market()
     quote(c, ETF, ask="4", bid="3.9")
     goal(c, asset=ETF, value="3")
@@ -212,7 +263,15 @@ def test_etf_uses_own_market_and_pending_fund_not_an_opening_position(c):
 
 
 def test_jewelry_and_physical_lots_require_whole_units(c):
-    trade(c, kind="jewelry", item="戒指", quantity="1", weight="2", purity="99", amount="1450")
+    trade(
+        c,
+        kind="jewelry",
+        item="戒指",
+        quantity="1",
+        weight="2",
+        purity="99",
+        amount="1450",
+    )
     trade(c, form="bar", pieces="2", purity="99.99", quantity="10", amount="5000")
     market()
     jewelry = "jewelry:戒指"
@@ -224,7 +283,12 @@ def test_jewelry_and_physical_lots_require_whole_units(c):
     goal(c)
     quote(c)
     assert post(c, **dict(SELL, goal_id=2))["executable_quantity"] is None
-    assert post(c, **dict(SELL, goal_id=2, step="5", quantity="5", sellable="10"))["max_quantity"] == "10"
+    assert (
+        post(c, **dict(SELL, goal_id=2, step="5", quantity="5", sellable="10"))[
+            "max_quantity"
+        ]
+        == "10"
+    )
 
 
 def test_deduplicated_discovery_versioned_saves_and_read_only_recheck(c):
@@ -271,7 +335,9 @@ def test_outcomes_support_partial_fills_and_require_current_version(c, monkeypat
     post(c, f"/{other}/outcomes", 409, trade_id=first)
     post(c, path, trade_id=second)
     version = c.get("/api/v2/budgets").json()["version"]
-    assert c.delete(f"/api/v2/transactions/{first}", params={"version": version}).is_success
+    assert c.delete(
+        f"/api/v2/transactions/{first}", params={"version": version}
+    ).is_success
     d = c.get(BASE + f"/{key}").json()
     assert len(d["outcomes"]) == 3
     assert not d["outcomes"][1]["valid"] and d["outcomes"][2]["valid"]
@@ -300,7 +366,11 @@ def test_cap_never_rounds_into_an_unaffordable_fee_band(c):
     market()
     quote(c)
     goal(c, "cap", "1")
-    r = post(c, **dict(BUY, quantity="1", fee="900"), tiers=[dict(from_amount="1300", fee="1")])
+    r = post(
+        c,
+        **dict(BUY, quantity="1", fee="900"),
+        tiers=[dict(from_amount="1300", fee="1")],
+    )
     assert r["hypothetical_max"] == "0" and r["executable_quantity"] is None
 
 
@@ -362,17 +432,26 @@ def test_fee_band_maximum_against_cent_rounded_exhaustive_search():
             fee="2",
             rate="2.9",
             minimum_fee="0.35",
-            tiers=[dict(from_amount="3.20", fee="4"), dict(from_amount="6.25", fee="0")],
+            tiers=[
+                dict(from_amount="3.20", fee="4"),
+                dict(from_amount="6.25", fee="0"),
+            ],
         )
     )
-    for price, step in [(D("1.19"), D("1")), (D("3.175"), D(".10")), (D("61.25"), D(".01"))]:
+    for price, step in [
+        (D("1.19"), D("1")),
+        (D("3.175"), D(".10")),
+        (D("61.25"), D(".01")),
+    ]:
         candidates = []
         for n in range(1, 52):
             gross = D(money(n * price * step))
             candidates.append((n * step, gross + fees.cost(gross)))
         for cents in range(200, 1401, 3):
             amount = D(cents) / 100
-            expected = max([q for q, cost in candidates if cost <= amount], default=D(0))
+            expected = max(
+                [q for q, cost in candidates if cost <= amount], default=D(0)
+            )
             assert fees.maximum(price, step, amount) == expected
 
 
@@ -422,7 +501,11 @@ def test_discovery_observes_real_reentries_and_preserves_notification_state(c):
     market(698, 1)
     assert not post(c, "/discover")["items"]
     d = c.get(BASE + f"/{first['id']}").json()
-    assert d["expired"] and d["original"] == first and "参考价未到价" in d["current"]["blockers"]
+    assert (
+        d["expired"]
+        and d["original"] == first
+        and "参考价未到价" in d["current"]["blockers"]
+    )
     market(693, 2)
     (second,) = post(c, "/discover")["items"]
     assert first["id"] != second["id"] and first["event"]["id"] != second["event"]["id"]
@@ -440,7 +523,10 @@ def test_partial_fill_correction_requires_explicit_relink(c, monkeypatch):
     post(c, path, trade_id=trade_id)
     corrected = dict(fill, kind="gold", amount="699", channel="银行")
     version = c.get("/api/v2/budgets").json()["version"]
-    r = c.put("/api/v2/transactions/" + str(trade_id), json=dict(version=version, entry=corrected))
+    r = c.put(
+        "/api/v2/transactions/" + str(trade_id),
+        json=dict(version=version, entry=corrected),
+    )
     assert r.status_code == 200
     (replacement,) = c.get("/api/v2/transactions").json()["items"]
     post(c, path, 409, trade_id=trade_id)
@@ -467,15 +553,28 @@ def test_fund_nav_revision_and_waiting_for_shares(c):
     setup(c, asset=FUND, target="4")
     market()
     quote(c, FUND, ask="3", bid="2.9")
-    post(c, "/api/v2/funds/orders", asset=FUND, amount="200", at="2026-05-01", channel="银行", batch_id=1)
+    post(
+        c,
+        "/api/v2/funds/orders",
+        asset=FUND,
+        amount="200",
+        at="2026-05-01",
+        channel="银行",
+        batch_id=1,
+    )
     record(Sample(FUND, "3.5000", AT[:10]), NOW)
     result = post(c, "/save", **dict(BUY, asset=FUND))
     assert result["pending_count"] == 1 and result["quantity"] == "0"
-    assert result["balances"]["plan"] == "3800.00" and result["reference"]["revision"] == 1
+    assert (
+        result["balances"]["plan"] == "3800.00" and result["reference"]["revision"] == 1
+    )
     record(Sample(FUND, "4.5000", AT[:10]), NOW + 2)
     d = c.get(BASE + f"/{result['id']}").json()
     assert d["expired"] and d["current"]["executable_quantity"] is None
-    assert d["original"]["reference"]["revision"] == 1 and d["current"]["reference"]["revision"] == 2
+    assert (
+        d["original"]["reference"]["revision"] == 1
+        and d["current"]["reference"]["revision"] == 2
+    )
 
 
 def test_hypothetical_limit_never_overrides_the_actual_channel_check(c):
@@ -488,9 +587,13 @@ def test_hypothetical_limit_never_overrides_the_actual_channel_check(c):
 
 
 def test_third_party_origin_and_unauthenticated_decision_are_rejected(c):
-    response = c.post(BASE + "/save", json=BUY, headers={"origin": "https://example.invalid"})
+    response = c.post(
+        BASE + "/save", json=BUY, headers={"origin": "https://example.invalid"}
+    )
     assert response.status_code in (401, 403)
-    response = c.post(BASE + "/save", json=BUY, headers={"authorization": "Bearer wrong"})
+    response = c.post(
+        BASE + "/save", json=BUY, headers={"authorization": "Bearer wrong"}
+    )
     assert response.status_code in (401, 403)
     assert not history(c)
 
@@ -512,11 +615,15 @@ def test_fund_positions_cannot_be_borrowed_from_another_channel(c, asset):
     from app.funds import record
 
     kind, code, share = asset.split(":")
-    trade(c, kind=kind, code=code, share=share, quantity="300", amount="900", channel="甲")
+    trade(
+        c, kind=kind, code=code, share=share, quantity="300", amount="900", channel="甲"
+    )
     record(Sample(asset, "3.800", AT[:10], NOW if asset == ETF else None), NOW)
     quote(c, asset, ask="4", bid="3.9", channel="乙")
     goal(c, asset=asset, value="3", channel="乙")
-    q = dict(SELL, asset=asset, channel="乙", step="100", quantity="100", sellable="200")
+    q = dict(
+        SELL, asset=asset, channel="乙", step="100", quantity="100", sellable="200"
+    )
     r = post(c, **q)
     assert r["executable_quantity"] is r["max_quantity"] is None
     assert "渠道" in str(r["blockers"]) and r["scenario"]["cash"] == "385.00"
@@ -557,7 +664,9 @@ def test_voided_only_outcome_reopens_same_notification(c, monkeypatch):
     trade_id = trade(c, side="buy", at=AT[:-1] + "6", quantity="1", amount="700")
     post(c, f"/{first['id']}/outcomes", trade_id=trade_id)
     version = c.get("/api/v2/budgets").json()["version"]
-    assert c.delete(f"/api/v2/transactions/{trade_id}", params={"version": version}).is_success
+    assert c.delete(
+        f"/api/v2/transactions/{trade_id}", params={"version": version}
+    ).is_success
     (result,) = post(c, "/discover")["items"]
     assert result["id"] == first["id"] and len(history(c)) == 1
 
@@ -582,12 +691,23 @@ def test_fully_closed_physical_spec_no_longer_constrains_sale(c, remaining):
     trade(c, amount="6000", **bar)
     trade(c, side="sell", at="2026-01-01", amount="6100", **bar)
     extra = dict(pieces="1", purity="99.9") if remaining == "coin" else {}
-    trade(c, side="buy", at="2026-01-05", quantity="3", amount="1800", form=remaining, **extra)
+    trade(
+        c,
+        side="buy",
+        at="2026-01-05",
+        quantity="3",
+        amount="1800",
+        form=remaining,
+        **extra,
+    )
     market()
     goal(c)
     quote(c)
     valid = "3" if remaining == "coin" else "1"
-    assert post(c, **dict(SELL, step=valid, quantity=valid))["executable_quantity"] == valid
+    assert (
+        post(c, **dict(SELL, step=valid, quantity=valid))["executable_quantity"]
+        == valid
+    )
     if remaining == "coin":
         assert post(c, **SELL)["executable_quantity"] is None
 
@@ -670,7 +790,10 @@ def test_first_discovery_checks_existing_manual_deferral(c, tick_before_discover
     market(693, 1)
     assert not post(c, "/discover")["items"] and len(history(c)) == 1
     with connect() as db:
-        assert db.execute("SELECT snapshot_id FROM decision_displays").fetchone()[0] == saved["id"]
+        assert (
+            db.execute("SELECT snapshot_id FROM decision_displays").fetchone()[0]
+            == saved["id"]
+        )
 
 
 def test_first_discovery_reuses_active_manual_fill_until_voided(c, monkeypatch):
@@ -685,7 +808,9 @@ def test_first_discovery_reuses_active_manual_fill_until_voided(c, monkeypatch):
     market(693, 7)
     assert not post(c, "/discover")["items"] and len(history(c)) == 1
     version = c.get("/api/v2/budgets").json()["version"]
-    assert c.delete(f"/api/v2/transactions/{trade_id}", params={"version": version}).is_success
+    assert c.delete(
+        f"/api/v2/transactions/{trade_id}", params={"version": version}
+    ).is_success
     (reopened,) = post(c, "/discover")["items"]
     assert reopened["id"] == saved["id"]
 
@@ -706,3 +831,71 @@ def test_first_discovery_ignores_unresolved_or_different_manual_snapshot(c, diff
     market(693, 1)
     (current,) = post(c, "/discover")["items"]
     assert current["id"] != saved["id"] and len(history(c)) == 2
+
+
+def test_account_profit_uses_only_selected_bank(c):
+    trade(c, amount="2400")
+    trade(c, amount="2800", channel="乙")
+    market()
+    quote(c)
+    goal(c)
+    result = post(c, **SELL)
+    assert result["quantity"] == "4"
+    assert result["average"] == "600"
+    assert result["scenario"]["profit"] == "175.00"
+    assert result["scenario"]["quantity_after"] == "2"
+
+
+def test_backfilled_signal_not_yet_known(c):
+    setup(c)
+    market()
+    quote(c)
+    with connect(write=True) as db:
+        db.execute(
+            """INSERT INTO domestic_analysis_signals(timestamp,created_at,signal_type,
+            price_cny_per_gram,indicators) VALUES(?,?,'buy',694,?)""",
+            (
+                datetime.fromtimestamp(NOW).isoformat(" "),
+                datetime.fromtimestamp(NOW + 300).isoformat(" "),
+                '{"entry_ready":true}',
+            ),
+        )
+    assert post(c, **BUY)["signal"] is None
+
+
+@pytest.mark.parametrize("net", [False, True])
+def test_decision_matches_recorded_cost_and_all_three_balances(c, net):
+    setup(c, total="1000")
+    market(640)
+    quote(c, ask="640.01", bid="639")
+    preview = post(c, **dict(BUY, quantity="0.5", step="0.1", fee="2"))
+    scenario = preview["scenario"]
+    assert (scenario["gross"], scenario["cash"]) == ("320.01", "-322.01")
+    pricing = dict(amount="322.01", basis="net") if net else dict(unit_price="640.01")
+    post(
+        c,
+        "/api/v2/transactions",
+        batch_id=1,
+        entry=dict(
+            kind="gold",
+            form="bank",
+            side="buy",
+            at=AT,
+            channel="银行",
+            quantity="0.5",
+            fee="2",
+            **pricing,
+        ),
+    )
+    b = c.get("/api/v2/budgets").json()
+    assert scenario["remaining"] == dict(
+        total=b["balance"],
+        plan=b["plans"][0]["balance"],
+        batch=b["batches"][0]["balance"],
+    )
+    state = c.get("/api/v2/ledger").json()
+    assert (
+        state["accounts"][0]["cost"]
+        == state["plans"][0]["batches"][0]["spent"]
+        == "322.01"
+    )

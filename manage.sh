@@ -27,6 +27,7 @@ if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
 fi
 
 case "${1:-help}" in
+  rebuild-book) shift; exec "$PYTHON_BIN" scripts/rebuild_book.py "$@" ;;
   test) shift; exec "$PYTHON_BIN" -m pytest "$@" ;;
   smoke) shift; exec bash scripts/smoke_test.sh "$@" ;;
   build) shift; exec bash scripts/build_mac.sh "$@" ;;

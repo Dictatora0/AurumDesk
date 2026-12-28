@@ -29,10 +29,20 @@ cd "$HOME/Downloads/GoldPrice"
 安装版需要先[安装到 Mac](mac-monitor.md#首次安装)。有项目源码时，可以在访达双击[启动金衡.command](../启动金衡.command)或[停止金衡.command](../停止金衡.command)，效果与上表对应的 `app` 命令相同。两种方式都无需配置 Python。
 
 1. 执行 `./manage.sh app status` 查看版本、运行状态和实际安装路径。已有用户可能看到 `GoldPrice.app`，这是[兼容旧登录项的路径](mac-monitor.md#从-goldprice-升级)。
-2. 如果显示「菜单栏已停止」，执行 `./manage.sh app start`。已运行时再次启动会沿用原来的进程。
+2. 执行 `./manage.sh app start` 运行已安装的最新版。若状态显示「可切换至」，启动命令会先校验新版，再等待旧版退出。已经运行最新版时，重复启动会沿用原进程。
 3. 点菜单栏金价进入「今日」。要确认采集和通知是否正常，打开「行情监控 → 运行自检」。`app status` 只检查应用进程。
 
-更新源码、重启应用都不会升级安装包。需要把新版用于正式账本时，先看[构建方法](development.md#构建-mac-应用)和[升级与备份](mac-monitor.md#从-goldprice-升级)。
+启动和重启会按版本号、构建号依次比较用户与系统应用目录中的安装版。脚本不会下载更新或把 `tmp/mac/` 中的开发构建直接用于正式账本。只有源码或 ZIP 时，请先看[构建方法](development.md#构建-mac-应用)和[升级与备份](mac-monitor.md#从-goldprice-升级)。
+
+### 后台就绪与版本排除
+
+1.8 开始，`app start` 和 `app restart` 会等待菜单栏确认后台可用。显示「旧版后台就绪未验证」时需在原应用中查看运行自检。若显示未就绪，请先停止并检查日志，核对应用和工作库版本。
+
+停服后可用 `./manage.sh app exclude "/实际路径/AurumDesk.app"` 临时排除某个故障构建。用 `./manage.sh app restore "/实际路径/AurumDesk.app"` 恢复其候选资格。这两条命令均不更改安装文件或数据库。参见[启动检查与故障版本排除](mac-launch-recovery.md)。
+
+### 重新建账与整库恢复
+
+普通升级保留交易。需要重新建账时，先用 `./manage.sh rebuild-book --help` 查看参数，再按[备份、换账与恢复](rebuild-book.md)核对完整路径。换账命令会清空指定工作库的个人投资数据，保留行情和监控设置。整库恢复会先另存当前工作库，新增流水和行情须单独核对。
 
 ## 预览最新网页
 
@@ -43,7 +53,7 @@ cd "$HOME/Downloads/GoldPrice"
 ./manage.sh start --open
 ```
 
-看到「服务就绪」后，浏览器会自动打开「今日」。默认联网采集公开行情，关闭系统通知。预览记录保存在项目内的 `tmp/dev-preview/monitor.db`，停止后仍保留。新预览库没有个人持仓，正式账本位于 `~/Library/Application Support/GoldPrice/monitor.db`。
+看到「服务就绪」后，浏览器会自动打开「今日」。默认联网采集公开行情，关闭系统通知。预览记录保存在项目内的 `tmp/dev-preview/monitor.db`，停止后仍保留。网页顶部会标明源码预览。同一浏览器可同时打开两个服务，重启其中一个后仅需重新授权该服务。新预览库没有个人持仓，正式账本位于 `~/Library/Application Support/GoldPrice/monitor.db`。
 
 ### 打开指定页面
 

@@ -83,7 +83,8 @@ def parse():
     cleanup.add_argument("--dry-run", action="store_true")
     # These run directly from manage.sh, independent of the preview configuration.
     for name, title in (
-        ("app", "已安装的菜单栏应用 start/stop/restart/status"),
+        ("app", "菜单栏应用 start/stop/restart/status，exclude/restore 管理启动候选"),
+        ("rebuild-book", "备份并重新建账或恢复，须显式指定数据库及确认参数"),
         ("test", "运行 pytest，参数透传"),
         ("smoke", "离线冒烟，可加 --live"),
         ("build", "构建 Mac 应用"),
@@ -258,7 +259,10 @@ class Preview:
 
         args = [sys.executable, str(ENTRY), "--port", str(port), "--no-notify"]
         env = dict(
-            os.environ, GOLDPRICE_OFFLINE=str(int(offline)), PYTHONUNBUFFERED="1"
+            os.environ,
+            GOLDPRICE_OFFLINE=str(int(offline)),
+            GOLDPRICE_PREVIEW="1",
+            PYTHONUNBUFFERED="1",
         )
         # Retain the previous launch log for diagnosis, with private permissions.
         if self.log.exists() and self.log.stat().st_size > 2 * 1024 * 1024:

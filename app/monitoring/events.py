@@ -1,10 +1,11 @@
 """Durable transition rules. Caller commits quotes, events and the outbox together."""
 
 import json
+import time
 from datetime import datetime, timedelta
 
-from app.collectors.markets import CNY, DOM, FUT, SH, SPOT, UNITS
-from app.local_store import preference
+from app.collectors.markets import CNY, DOM, FUT, SH, SPOT, TTL, UNITS
+from app.local_store import connect, next_public_id, preference
 
 from .notifications import (
     checkpoint_conversion,
@@ -79,14 +80,12 @@ def measure(db, q, rule, *, replay=False):
     if mode in ("above", "below"):
         return q["price"], None
     if mode.startswith("rsi"):
-        rows = list(
-            db.execute(
-                "SELECT close FROM daily_bars ORDER BY day DESC LIMIT 15",
-            )
-        )
+        from app.official import known_bars
+
+        rows = [r["close"] for r in known_bars(db, q["received"], limit=15)]
         if len(rows) < 15:
             return None, None
-        changes = [a[0] - b[0] for a, b in zip(rows, rows[1:])]
+        changes = [a - b for a, b in zip(rows, rows[1:])]
         denom = sum(abs(x) for x in changes)
         return (100 * sum(max(0, x) for x in changes) / denom if denom else 50), None
     target = q["ts"] - rule["minutes"] * 60
@@ -94,10 +93,11 @@ def measure(db, q, rule, *, replay=False):
     bounds = (q["symbol"], q["contract"], target - tolerance, target)
     sql = """SELECT id,price FROM quotes WHERE symbol=? AND contract=? AND quality='ok'
         AND ts BETWEEN ? AND ?"""
-    if replay:
-        sql += " AND received<=? AND id<?"
-        bounds += (q["received"], q["id"])
-    base = db.execute(sql + " ORDER BY ts DESC LIMIT 1", bounds).fetchone()
+    # Both replay and live comparisons must use baselines already observable
+    # at this quote, including the order of same-second commits.
+    sql += " AND received-ts BETWEEN 0 AND ? AND received<=? AND id<?"
+    bounds += (TTL[q["symbol"]], q["received"], q["id"])
+    base = db.execute(sql + " ORDER BY ts DESC,id DESC LIMIT 1", bounds).fetchone()
     if not base:
         return None, None
     return round((q["price"] / base["price"] - 1) * 100, 8), base["id"]
@@ -178,9 +178,10 @@ def evaluate(db, q, now, fx_only=False, *, recheck=None):
         if q["symbol"] == CNY and fx_only:
             label += "（汇率更新）"
         event_id = db.execute(
-            """INSERT INTO alert_events(at,rule,quote_id,base_id,contract,level,value,message,reason,night,condition)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO alert_events(id,at,rule,quote_id,base_id,contract,level,value,message,reason,night,condition)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
+                next_public_id(db, "alert_events"),
                 now,
                 key,
                 q["id"],
@@ -211,6 +212,22 @@ def dispatch(db, now, group, triggers):
         "UPDATE alert_events SET notification=? WHERE id=?",
         [(job, t[0]) for t in triggers],
     )
+
+
+def run_digest():
+    # Most rounds have nothing to queue. Reserve the writer only if a night
+    # is pending, then recheck both the period and the unsent days under lock.
+    with connect(timeout=1) as db:
+        if (
+            quiet_period(db, int(time.time()))
+            or not db.execute(
+                """SELECT 1 FROM alert_events WHERE night IS NOT NULL
+               AND night NOT IN (SELECT night FROM digest_runs) LIMIT 1"""
+            ).fetchone()
+        ):
+            return
+    with connect(write=True, timeout=1) as db:
+        digest(db, int(time.time()))
 
 
 def digest(db, now):

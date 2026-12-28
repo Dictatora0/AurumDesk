@@ -370,3 +370,26 @@ def test_order_confirmation_does_not_silently_follow_other_channel(c):
     recorded = c.get("/api/v2/funds").json()["orders"][0]
     assert recorded["status"] == "reversed" and recorded["trade_id"] == trade_id
     assert read(c)["reserved"] == "0.00" and read(c)["balance"] == "500.00"
+
+
+def test_fresh_period_recreates_pending_order_without_charging_twice(c):
+    post(c, B + "/periods", at="2026-01-01", amount="6000")
+    key = post(c, F, asset=A, channel="基金账户", at="2026-01-02", amount="500")["id"]
+    before = read(c)
+    assert (before["balance"], before["reserved"], before["spent"]) == (
+        "5500.00",
+        "500.00",
+        "0.00",
+    )
+    url = F + f"/{key}/confirm"
+    receipt = dict(at="2026-01-03", quantity="200", amount="500", fee="2")
+    post(c, url, **receipt)
+    post(c, url, 409, **receipt)
+    after = read(c)
+    assert (after["balance"], after["reserved"], after["spent"]) == (
+        "5500.00",
+        "0.00",
+        "500.00",
+    )
+    trades = c.get(T).json()
+    assert trades["total"] == 1 and trades["items"][0]["cash"] == "500.00"

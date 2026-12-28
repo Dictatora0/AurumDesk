@@ -91,6 +91,7 @@ function initFunds(){
     write("fund-name",caption(s));
     write("fund-origin",s.source+" · "+status(s)+"。"+(s.share?"同日净值修订和历史补录只更新记录，不重发提醒。":"收盘参考和过期报价不触发提醒。"));
     const facts=[["每份价格",q?q.price+" 元":"待估值"],[s.share?"净值所属日":"行情时间",q?.at||"暂无"],
+      ["本机首次获知",stamp(q?.known_at)],["报价状态",q?.reason||(q?.eligible?"已通过校验":"等待有效报价")],
       ["最近采集",stamp(s.last_poll)],["最近成功",stamp(s.last_ok)],["最近错误",s.error?s.error+" · "+stamp(s.since):"无"]];
     $("fund-facts").replaceChildren(...facts.flatMap(([key,value])=>[el("dt",key),el("dd",value)]));
     const history=$("nav-history");

@@ -1,6 +1,6 @@
 # 开发、测试与打包
 
-[文档目录](README.md) · [命令手册](commands.md) · [Mac 安装与恢复](mac-monitor.md) · [验收记录](acceptance-1.7.md)
+[文档目录](README.md) · [命令手册](commands.md) · [Mac 安装与恢复](mac-monitor.md) · [验收记录](acceptance-1.8.md)
 
 下面的命令从仓库根目录执行。日常使用已安装的 App 无需 Python 环境。**双击构建目录里的 App 会使用正式工作目录**。测试时运行源码或把随包服务传给回归脚本。
 
@@ -13,6 +13,8 @@ python3.12 -m venv .venv-personal
 source .venv-personal/bin/activate
 python -m pip install -r requirements.txt -r requirements-dev.txt pyinstaller==6.22.3 playwright==1.66.1
 ```
+
+`requirements.txt` 覆盖本机运行。只在需要旧版 Redis、PostgreSQL 或外部通知适配器的独立环境中追加 `requirements-optional.txt`。Mac 版本默认关闭这些服务，打包时排除对应模块。正式网页无需 Node，也无需下载运行时资源。参见[复盘组件对照试验](market-review-pilot.md)。
 
 已有环境可以直接激活。检查 JavaScript 语法时需要 Node.js，构建菜单栏应用时需要能运行 `xcrun swiftc`。
 
@@ -52,9 +54,15 @@ export DATABASE_PATH="$GOLDPRICE_HOME/monitor.db"
 | --- | --- | --- |
 | 自动化测试 | `./manage.sh test -q` | 本机访问、采集、规则、账本、预算、复盘、页面导航等 |
 | 预览启停 | `python scripts/check_lifecycle.py` | 端口冲突、重复启停、异常记录、离线限制、保留手工启动的服务 |
+| Mac 启停 | `python scripts/check_mac_app.py` | 在 Mac 图形会话下编译三份独立标识的临时应用，检查版本选择、签名失败保护、重复启动和后台退出等待 |
 | 页面和接口冒烟 | `./manage.sh smoke` | 用合成报价检查本地页面和 API。仅显式加 `--live` 才联网采集 |
 | 浏览器交互 | `python scripts/check_dashboard.py` | 导航、走势图、窄屏、交易导入、提醒、试算、回补和复盘 |
-| 迁移与接口计时 | `python scripts/check_personal.py` | 合成工作库 v5 升 v9、重复初始化、恢复和今日页接口耗时 |
+| 迁移与接口计时 | `python scripts/check_personal.py` | 合成工作库 v5 升 v10、重复初始化、恢复和 3,000 笔今日接口耗时 |
+| 双实例网页 | `python scripts/check_sessions.py` | 同一浏览器的两个端口，单侧重启和实时连接恢复 |
+| 账户与换账 | `./manage.sh test -q tests/test_account_book.py tests/test_rebuild_book.py` | 按账户重放、前后端金额、切换前后中断、整库恢复 |
+| 一万笔混合流水 | `python scripts/check_personal.py --scale` | 含前述 3,000 笔、真实 HTTP 计时和 Chrome 翻页。加 `--packaged` 对照随包服务 |
+| 账本优先冷启动 | `python scripts/check_scale.py --ledger-first` | 让账本接口先做全量重放。加 `--packaged` 使用打包结果 |
+| 两版服务演练 | `python scripts/check_upgrade.py` | 需已构建 1.8.0 和本地 1.7.3 构建 12 归档。可用 `--previous` 指定该 ZIP 的路径。脚本核对摘要并使用临时标识及离线菜单栏 |
 
 以下命令检查 JavaScript、应用清单及菜单栏监控策略。
 
@@ -78,7 +86,7 @@ python scripts/check_dashboard.py tmp/mac/AurumDesk.app/Contents/Resources/servi
 
 [构建脚本](../scripts/build_mac.sh)先通过 [PyInstaller](../scripts/build_backend.sh)打包服务和整个 `static/`，再编译 Swift 菜单栏并临时签名。改了 Python 或网页资源后要完整构建。`--reuse-backend` 会沿用旧服务和旧网页。脚本不自动安装应用，也不自动生成发布 ZIP。
 
-`check_personal.py --packaged` 用随包服务执行迁移，接口计时仍由源码完成。浏览器检查将截图和服务日志写入 `tmp/browser-check/`，再次运行会更新这些文件。正式发布前按[验收记录](acceptance-1.7.md)区分临时库、公开行情与真实设备测试。
+`check_personal.py --packaged` 用随包服务执行迁移，3,000 笔的接口计时仍由源码完成。增加 `--scale` 后，一万笔的接口和浏览器使用对应服务。浏览器检查将截图和服务日志写入 `tmp/browser-check/`，再次运行会更新这些文件。正式发布前按[验收记录](acceptance-1.8.md)区分临时库、公开行情与真实设备测试。
 
 ## 源码入口
 

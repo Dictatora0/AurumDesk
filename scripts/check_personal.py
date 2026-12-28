@@ -87,7 +87,7 @@ def run(root, packaged=False):
                 ).fetchone()[0]
                 == "500.00"
             )
-            if version == 9:
+            if version == 10:
                 assert budgets.summary(db)["period"] is None
                 assert (
                     db.execute("SELECT count(*) FROM decision_displays").fetchone()[0]
@@ -113,13 +113,13 @@ def run(root, packaged=False):
     )
     for _ in range(2):
         subprocess.run([*cmd, "--init-db"], cwd=ROOT, check=True, timeout=60)
-        audit(path, 9)
+        audit(path, 10)
     (backup,) = (root / "backups").glob("before-notifications-*.db")
     restored = root / "restored.db"
     snapshot(backup, restored)
     audit(restored, 5)
     print(
-        "v5 -> v9 twice, restored v5: OK; 1 trade, 2g, cost / spent 1222, fee 2, pending 500"
+        "v5 -> v10 twice, restored v5: OK; 1 trade, 2g, cost / spent 1222, fee 2, pending 500"
     )
     with connect(write=True) as db:
         count = 3000
@@ -164,6 +164,17 @@ if __name__ == "__main__":
         action="store_true",
         help="用构建目录下的随包服务执行两次升级，接口计时仍使用源码",
     )
+    parser.add_argument(
+        "--scale",
+        action="store_true",
+        help="另测 1 万笔混合交易，含 HTTP 与 Chrome 浏览器验收",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aurumdesk-rehearsal-") as temp:
         run(Path(temp), args.packaged)
+    if args.scale:
+        subprocess.run(
+            [sys.executable, str(ROOT / "scripts/check_scale.py")]
+            + (["--packaged"] if args.packaged else []),
+            check=True,
+        )

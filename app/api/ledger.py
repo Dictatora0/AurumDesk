@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.local_store import connect
-from app.ledger import store, valuation, imports, plans
+from app.ledger import store, valuation, imports, plans, projection
 from app.ledger.core import normalize, check
 
 router = APIRouter(prefix="/api/v2", tags=["ledger"])
@@ -55,26 +55,89 @@ class Confirmation(Payload):
 
 
 @router.get("/ledger")
-def read_ledger():
+def read_ledger(
+    asset: str | None = None,
+    side: Literal["buy", "sell", "opening"] | None = None,
+    offset: int = Query(0, ge=0, lt=2**63),
+    limit: int = Query(30, gt=0, le=200),
+    channel: str | None = None,
+):
     with connect() as db:
         from app.ledger.budgets import pending_matches
 
-        data = valuation.portfolio(db)
+        book = projection.read(db)
+        data = valuation.portfolio(
+            db,
+            book=book,
+            asset_key=asset,
+            side=side,
+            offset=offset,
+            limit=limit,
+            channel=channel,
+        )
         return dict(
             **data,
             plans=plans.list_plans(db),
-            matches=pending_matches(db, data["transactions"]),
+            matches=pending_matches(db, book.entries),
         )
 
 
 @router.get("/transactions")
-def transactions():
-    result = read_ledger()
-    return {
-        "items": result["transactions"],
-        "audit": result["audit"],
-        "version": result["version"],
-    }
+def transactions(
+    asset: str | None = None,
+    side: Literal["buy", "sell", "opening"] | None = None,
+    offset: int = Query(0, ge=0, lt=2**63),
+    limit: int = Query(30, gt=0, le=200),
+    channel: str | None = None,
+    audit_only: bool = False,
+):
+    with connect() as db:
+        if audit_only:
+            return dict(items=store.audit(db, limit, offset), version=store.version(db))
+        page = projection.transaction_page(
+            projection.read(db), asset, side, offset, limit, channel
+        )
+        return dict(
+            **page, audit=store.audit(db, limit, offset), version=store.version(db)
+        )
+
+
+@router.get("/transactions/candidates")
+def candidates(
+    asset: str,
+    side: Literal["buy", "sell"],
+    batch_id: int | None = Query(None, gt=0, lt=2**63),
+    offset: int = Query(0, ge=0, lt=2**63),
+    limit: int = Query(100, ge=1, le=200),
+):
+    """Fetch matching fills on demand even if they predate the first page."""
+    with connect() as db:
+        links = (
+            dict(db.execute("SELECT trade_id,batch_id FROM trade_links"))
+            if batch_id
+            else {}
+        )
+        available, linked = [], []
+        for row in reversed(projection.read(db).entries):
+            if row["key"] != asset or row["side"] != side:
+                continue
+            group = links.get(row["id"])
+            if group and group != batch_id:
+                continue
+            result = linked if group else available
+            result.append(row)
+
+        def brief(row):
+            return {
+                k: row[k] for k in ("id", "at", "channel", "unit", "quantity", "cash")
+            }
+
+        return dict(
+            version=store.version(db),
+            total=len(available),
+            items=[brief(r) for r in available[offset : offset + limit]],
+            linked=[brief(r) for r in linked],
+        )
 
 
 @router.post("/transactions")

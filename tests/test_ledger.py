@@ -45,6 +45,13 @@ def c():
     engine.dispose()
 
 
+@pytest.fixture()
+def combined_book(c):
+    """Regression cases for an upgraded pre-v10 journal with pooled cost."""
+    with connect(write=True) as db:
+        db.execute("UPDATE preferences SET value='0' WHERE key='account_mode'")
+
+
 def get(c):
     r = c.get(LEDGER)
     assert r.status_code == 200, r.text[:150]
@@ -84,6 +91,7 @@ def test_empty_and_unauthorized(c):
             assert outsider.get(url).status_code == 401
 
 
+@pytest.mark.usefixtures("combined_book")
 def test_average_with_fees_and_old_routes(c):
     for entry in (BUY, BUY2, SELL):
         post(c, entry)
@@ -126,6 +134,7 @@ def test_backdate_reversal_protection_and_audit(c):
     assert c.get(TRADE).status_code == 200
 
 
+@pytest.mark.usefixtures("combined_book")
 def test_unknown_basis_and_new_position_after_flat(c):
     post(c, dict(kind="gold", side="opening", at="2026-02-01", quantity="5"))
     post(c, SELL)
@@ -242,7 +251,7 @@ def test_preview_atomic_import_and_repeat(c):
     assert confirm(c, p)["added"] == 3
     assert confirm(c, p)["added"] == 0
     assert preview(c)["added"] == 0
-    assert get(c)["assets"][0]["realized"] == "140.00"
+    assert get(c)["assets"][0]["realized"] == "240.00"
     assert list(
         (Path(settings.database_path).parent / "backups").glob("before-import-*.db")
     )
@@ -251,6 +260,7 @@ def test_preview_atomic_import_and_repeat(c):
     assert len(get(c)["transactions"]) == 3
 
 
+@pytest.mark.usefixtures("combined_book")
 def test_replace_matched_opening_keeps_later_trades(c):
     post(
         c,
@@ -395,6 +405,7 @@ def test_holding_quote_guard_and_fee_already_included(c):
     assert get(c)["assets"][0]["quote"] is None
 
 
+@pytest.mark.usefixtures("combined_book")
 def test_known_and_unknown_cost_reconciliation_and_quantity_precision(c):
     post(c, dict(kind="gold", side="opening", at=DATE + "4", quantity="15"))
     p = preview(c, replace=True)
@@ -463,7 +474,7 @@ def test_audit_keeps_batch_and_line_when_editing_imports(c):
     assert state["audit"][0]["batch"] == p["token"]
     assert state["audit"][0]["line"] == 4
     assert state["transactions"][0]["previous"] == last["id"]
-    assert state["assets"][0]["realized"] == "139.00"
+    assert state["assets"][0]["realized"] == "239.00"
 
 
 def test_verified_upgrade_from_review_database(tmp_path, monkeypatch):
@@ -513,7 +524,7 @@ def test_verified_upgrade_from_review_database(tmp_path, monkeypatch):
         initialize(path)
 
 
-@pytest.mark.parametrize("version", range(1, 9))
+@pytest.mark.parametrize("version", range(1, 10))
 def test_each_historical_schema_upgrades_with_verified_snapshot(
     tmp_path, monkeypatch, version
 ):
@@ -528,7 +539,7 @@ def test_each_historical_schema_upgrades_with_verified_snapshot(
     initialize(path)
     initialize(path)
     (saved,) = list((tmp_path / "backups").glob("before-*.db"))
-    for dbpath, expected in [(path, 9), (saved, version)]:
+    for dbpath, expected in [(path, 10), (saved, version)]:
         with connect(dbpath) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             assert (

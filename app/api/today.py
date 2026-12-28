@@ -6,7 +6,7 @@ from pydantic import Field
 from app.collectors.funds import CATALOG
 from app.collectors.markets import DOM, SPOT
 from config import settings
-from app.ledger import store, plans, budgets
+from app.ledger import store, plans, budgets, projection
 from app.ledger.core import check, text, number, plain, when
 from app.ledger.performance import report
 from app.local_store import connect
@@ -72,8 +72,9 @@ def today():
     with connect() as db:
         now = int(time.time())
         markets = snapshot(db, now)
-        entries = store.active(db)
-        performance = report(db, now, markets=markets, entries=entries)
+        book = projection.read(db)
+        entries = book.entries
+        performance = report(db, now, markets=markets, book=book)
         groups = plans.list_plans(db)
         pending = [
             dict(row)

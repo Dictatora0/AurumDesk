@@ -53,20 +53,32 @@ def historical_price(db, key, day, stop):
     return None, None, None
 
 
-def gold_details(entries):
+def channel_balances(entries, key):
     balances = defaultdict(D)
-    lots = []
     valid = True
+    quantity = D(0)
     for e in entries:
-        if e["key"] != "gold":
+        if e["key"] != key:
             continue
         channel = e["channel"] or "未分配"
-        balances[channel] += D(e["quantity"]) * (-1 if e["side"] == "sell" else 1)
+        delta = D(e["quantity"]) * (-1 if e["side"] == "sell" else 1)
+        quantity += delta
+        balances[channel] += delta
         valid &= balances[channel] >= 0
-        if e.get("form"):
+        if not quantity:
+            balances.clear()
+            valid = True
+    return {name: plain(q) for name, q in balances.items() if q} if valid else None
+
+
+def gold_details(entries, *, limit=None):
+    balances = channel_balances(entries, "gold")
+    lots = []
+    for e in reversed(entries):
+        if e["key"] == "gold" and e.get("form"):
             lots.append(
                 {
-                    k: e.get(k)
+                    k: e[k]
                     for k in (
                         "id",
                         "at",
@@ -78,37 +90,48 @@ def gold_details(entries):
                         "premium",
                         "side",
                     )
+                    if k in e
                 }
             )
+            if limit and len(lots) >= limit:
+                break
+    lots.reverse()
     return dict(
-        channels={k: plain(q) for k, q in balances.items() if q} if valid else {},
-        unallocated=not valid or bool(balances.get("未分配")),
+        channels=balances or {},
+        unallocated=balances is None or bool(balances.get("未分配")),
         lots=lots,
     )
 
 
-def report(db, at, *, markets=None, entries=None):
+def report(db, at, *, markets=None, entries=None, book=None):
     with localcontext() as ctx:
         ctx.prec = 54
-        return _report(db, at, markets or snapshot(db, at), entries)
+        return _report(db, at, markets or snapshot(db, at), entries, book)
 
 
-def _report(db, at, markets, entries):
+def _report(db, at, markets, entries, book):
     clock = datetime.fromtimestamp(at, SH)
     day = clock.date()
     start = clock.replace(hour=0, minute=0, second=0)
     at_str = clock.isoformat(" ", timespec="seconds")
-    data = [
-        e
-        for e in (store.active(db) if entries is None else entries)
-        if e["at"] <= at_str
-    ]
-    prior = replay([e for e in data if e["at"][:10] < str(day)])
-    holdings = replay(data)
+    if book is not None and (not book.entries or book.entries[-1]["at"] <= at_str):
+        data, holdings = book.entries, book.holdings
+        prior = book.before_day(str(day))
+    else:
+        data = [
+            e
+            for e in (store.active(db) if entries is None else entries)
+            if e["at"] <= at_str
+        ]
+        prior = replay([e for e in data if e["at"][:10] < str(day)])
+        holdings = replay(data)
     flows = defaultdict(list)
-    for e in data:
-        if e["at"][:10] == str(day):
-            flows[e["key"]].append(e)
+    for e in reversed(data):
+        if e["at"][:10] != str(day):
+            break
+        flows[e["key"]].append(e)
+    for group in flows.values():
+        group.reverse()
     spot = markets["items"][DOM]
     items = []
     changes = []
@@ -167,8 +190,9 @@ def _report(db, at, markets, entries):
                 sells=money(sells),
                 change=money(changes[-1]) if not reason else None,
                 reason=reason,
-                flows=[e["id"] for e in flows[key]],
-                **(gold_details(data) if key == "gold" else {}),
+                flows=[e["id"] for e in flows[key][-30:]],
+                flow_count=len(flows[key]),
+                **(gold_details(data, limit=30) if key == "gold" else {}),
             )
         )
     valued = [D(a["current"]) for a in items if a["current"] is not None]

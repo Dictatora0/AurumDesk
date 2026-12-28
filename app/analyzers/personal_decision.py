@@ -8,25 +8,20 @@ import hashlib
 import json
 from collections import Counter
 from datetime import datetime
-from decimal import ROUND_CEILING, localcontext
+from decimal import localcontext
 from decimal import Decimal as D
 
 from app.collectors.funds import CATALOG
-from app.collectors.markets import DOM, SH
-from app.ledger import budgets, store
-from app.ledger.core import UNITS, check, money, number, plain, replay, text, unit_cost
-from app.ledger.performance import gold_details
-from app.market import snapshot
-from app.monitoring.notification_detail import comparison, current_quote, quote_by_id
+from .decision_book import Book, CHANNEL_TTL as CHANNEL_TTL, goals as goals, _local
+from app.ledger import store
+from app.local_store import next_public_id
+from app.ledger.core import UNITS, check, money, number, plain, text, unit_cost
+from app.ledger.sizing import Fees, scenario as _scenario
+from app.monitoring.notification_detail import comparison, quote_by_id
 from app.monitoring.notifications import condition
 
 ZERO = D(0)
-CHANNEL_TTL = 300
-RULE_VERSION = 1
-
-
-def _local(at):
-    return datetime.fromtimestamp(at, SH).replace(tzinfo=None).isoformat(" ", timespec="seconds")
+RULE_VERSION = 2
 
 
 def _json(value):
@@ -38,14 +33,12 @@ def _asset(db, asset):
     check(
         asset == "gold"
         or asset in CATALOG
-        or db.execute("SELECT 1 FROM ledger_entries WHERE asset=? LIMIT 1", (asset,)).fetchone(),
+        or db.execute(
+            "SELECT 1 FROM ledger_entries WHERE asset=? LIMIT 1", (asset,)
+        ).fetchone(),
         "请核对标的、代码和份额类别",
     )
     return asset.split(":", 1)[0]
-
-
-def goals(db):
-    return [dict(row) for row in db.execute("SELECT * FROM reduction_goals ORDER BY id")]
 
 
 def add_goal(db, asset, channel, kind, value, now):
@@ -65,230 +58,47 @@ def add_goal(db, asset, channel, kind, value, now):
         409,
     )
     return db.execute(
-        """INSERT INTO reduction_goals(asset,channel,kind,value,created)
-        VALUES(?,?,?,?,?)""",
-        (*params, now),
+        """INSERT INTO reduction_goals(id,asset,channel,kind,value,created)
+        VALUES(?,?,?,?,?,?)""",
+        (next_public_id(db, "reduction_goals"), *params, now),
     ).lastrowid
-
-
-class Fees:
-    """Fixed fee by gross amount band plus commission with an optional floor."""
-
-    def __init__(self, data):
-        self.known = "fee" in data or "rate" in data
-        self.rate = number(data.get("rate", "0"), "费率", 6, True)
-        check(self.rate <= 100, "费率不能高于 100%")
-        self.minimum = number(data.get("minimum_fee", "0"), "最低手续费", 2, True)
-        self.bands = [(ZERO, number(data.get("fee", "0"), "固定费用", 2, True))]
-        for tier in data.get("tiers", []):
-            start = number(tier["from_amount"], "费用起点", 2)
-            check(start > self.bands[-1][0], "费用起点须递增")
-            self.bands.append((start, number(tier["fee"], "分档费用", 2, True)))
-
-    def cost(self, gross):
-        fixed = next(fee for start, fee in reversed(self.bands) if gross >= start)
-        return fixed + max(self.minimum, D(money(gross * self.rate / 100)))
-
-    def maximum(self, price, step, available, quantity_limit=None):
-        # Cost is monotone *within* each band. A discount can make a larger
-        # purchase affordable again, so search each band's intersection.
-        if available <= 0:
-            return ZERO
-        unit = price * step
-        upper = int((available + D(".005")) // unit)
-        if quantity_limit is not None:
-            upper = min(upper, int(quantity_limit // step))
-        for index in reversed(range(len(self.bands))):
-            start, fixed = self.bands[index]
-            lo, hi = 0, upper
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                gross = D(money(mid * unit))
-                commission = max(self.minimum, D(money(gross * self.rate / 100)))
-                if gross + fixed + commission <= available:
-                    lo = mid
-                else:
-                    hi = mid - 1
-            gross = D(money(lo * unit))
-            if gross and gross >= start:
-                return step * lo
-            # Gross is rounded half up to cents before selecting a fee band.
-            if start:
-                upper = min(upper, self.below_band(start, unit))
-        return ZERO
-
-    @staticmethod
-    def below_band(start, unit):
-        return int(((start - D(".005")) / unit).to_integral_value(rounding=ROUND_CEILING)) - 1
-
-    def sale_maximum(self, price, step, sellable):
-        # Within each band commission grows by at most one cent per cent
-        # of gross proceeds. Test the highest eligible lot in each band.
-        upper = int(sellable // step)
-        for start, _ in reversed(self.bands):
-            gross = D(money(price * step * upper))
-            if gross >= start and gross > self.cost(gross):
-                return upper * step
-            if start:
-                upper = min(upper, self.below_band(start, price * step))
-        return ZERO
-
-
-def _scenario(label, qty, price, fee, buy, held, cost, balances):
-    gross = D(money(qty * price))
-    charge = fee.cost(gross) if qty else ZERO
-    cash = -gross - charge if buy else gross - charge
-    after = held + (qty if buy else -qty)
-    profit = average = None
-    if cost is not None:
-        if buy:
-            average = unit_cost(cost - cash, after)
-        elif held and after >= 0:
-            average = unit_cost(cost, held) if after else None
-            if qty:
-                profit = money(cash - cost * qty / held)
-    # A sale never restores spending capacity automatically.
-    remaining = {
-        k: money(D(balances[k]) + (cash if buy else ZERO)) if balances[k] is not None else None
-        for k in ("total", "plan", "batch")
-    }
-    return dict(
-        label=label,
-        quantity=plain(qty),
-        price=plain(price),
-        gross=money(gross),
-        fee=money(charge),
-        cash=money(cash),
-        quantity_after=plain(after),
-        average_after=average,
-        profit=profit,
-        remaining=remaining,
-        over_budget=bool(buy and any(v and D(v) < 0 for v in remaining.values())),
-    )
-
-
-class Book:
-    """Share one market and ledger replay across all candidates on the page."""
-
-    def __init__(self, db, now):
-        self.db, self.now = db, now
-        self.markets = snapshot(db, now)["items"]
-        entries = store.active(db)
-        self.holdings = replay(entries)
-        self.entries = entries
-        self.budget = budgets.summary(db, entries)
-        self.gold = gold_details(entries)
-        self.goals = goals(db)
-        self.channels = {}
-        for row in db.execute(
-            """SELECT * FROM channel_quotes WHERE revoked IS NULL
-                                 AND at<=? AND created<=? ORDER BY at DESC,id DESC""",
-            (_local(now), now),
-        ):
-            quotes = self.channels.setdefault(row["asset"], {})
-            if row["channel"] in quotes:
-                continue
-            ts = int(datetime.fromisoformat(row["at"]).replace(tzinfo=SH).timestamp())
-            state = "live" if 0 <= now - ts <= CHANNEL_TTL else "stale"
-            quotes[row["channel"]] = dict(row, ts=ts, state=state, expires_at=ts + CHANNEL_TTL)
-
-    def channel(self, asset, channel):
-        options = self.channels.get(asset, {})
-        if not channel and len(options) == 1:
-            return next(iter(options.values()))
-        return options.get(channel)
-
-    def channel_quantity(self, asset, channel):
-        # Keep unknown origin separate. If any sale cannot be attributed to
-        # its recorded channel, balances are unreliable until the asset clears.
-        if not channel or channel == "未分配":
-            return ZERO
-        balances = Counter()
-        reliable = True
-        for entry in self.entries:
-            if entry["key"] != asset:
-                continue
-            name = entry["channel"]
-            balances[name] += D(entry["quantity"]) * (-1 if entry["side"] == "sell" else 1)
-            if balances[name] < 0:
-                reliable = False
-            if not D(entry["balance"]):
-                balances.clear()
-                reliable = True
-        return balances.get(channel, ZERO) if reliable else ZERO
-
-    def reference(self, asset):
-        symbol = asset if asset.startswith(("fund:", "etf:")) else DOM
-        quote = current_quote(self.db, symbol, self.markets, self.now)
-        if not quote:
-            return dict(symbol=symbol, state="missing", price=None, id=None, ts=None)
-        result = dict(quote)
-        if result.get("price") is not None:
-            result["price"] = plain(D(str(result["price"])))
-        else:
-            result.update(price=None, id=None, ts=None)
-        if any((result.get(k) or 0) > self.now for k in ("ts", "known_at", "received")):
-            result["state"] = "stale"
-        return result
-
-    def goal_status(self, goal, channel=""):
-        holding = self.holdings.get(goal["asset"])
-        held = holding.quantity if holding else ZERO
-        value = D(goal["value"])
-        q = self.channel(goal["asset"], goal["channel"] or channel)
-        edge = peak = None
-        if goal["kind"] == "cap":
-            hit = held > value
-            for entry in self.entries:
-                if entry["key"] == goal["asset"] and D(entry["balance"]) <= value:
-                    edge = entry["id"]
-        elif not q or not q["bid"] or q["state"] != "live":
-            hit = None
-        else:
-            # Track the last observation outside the threshold. A later
-            # recross is a new event even if the first one was deferred.
-            drawdown = goal["kind"] == "drawdown"
-            start = goal["created"] if drawdown else goal["created"] - CHANNEL_TTL
-            rows = self.db.execute(
-                """SELECT id,bid FROM channel_quotes WHERE asset=? AND channel=?
-                AND revoked IS NULL AND bid IS NOT NULL AND at BETWEEN ? AND ?
-                AND created<=? ORDER BY at,id""",
-                (goal["asset"], q["channel"], _local(start), q["at"], self.now),
-            )
-            hit = None
-            for row in rows:
-                bid = D(row["bid"])
-                if drawdown:
-                    peak = max(peak or ZERO, bid)
-                    hit = bid * 100 <= peak * (100 - value)
-                else:
-                    hit = bid >= value
-                if not hit:
-                    edge = row["id"]
-        return dict(goal, hit=hit if goal["disabled"] is None else False, peak=plain(peak), edge=edge)
 
 
 def _event(book, data, blockers):
     if not data.get("event_id"):
         return None
-    row = book.db.execute("SELECT * FROM alert_events WHERE id=?", (data["event_id"],)).fetchone()
+    row = book.db.execute(
+        "SELECT * FROM alert_events WHERE id=?", (data["event_id"],)
+    ).fetchone()
     check(row, "找不到原始提醒", 404)
     spec = condition(row)
     quote = quote_by_id(book.db, row["quote_id"])
     event = dict(row, condition=spec, quote=quote)
     if "batches" in spec or (row["rule"] or "").startswith("plan:"):
-        check(data["side"] == "buy" and data.get("batch_id"), "分批到价提醒须选择对应买入批次", 409)
+        check(
+            data["side"] == "buy" and data.get("batch_id"),
+            "分批到价提醒须选择对应买入批次",
+            409,
+        )
         if "batches" in spec:
-            check(any(b["id"] == data["batch_id"] for b in spec["batches"]), "批次不属于该次提醒", 409)
+            check(
+                any(b["id"] == data["batch_id"] for b in spec["batches"]),
+                "批次不属于该次提醒",
+                409,
+            )
     if quote:
-        asset = quote["symbol"] if quote["symbol"].startswith(("fund:", "etf:")) else "gold"
+        asset = (
+            quote["symbol"] if quote["symbol"].startswith(("fund:", "etf:")) else "gold"
+        )
         check(data["asset"] == asset, "提醒标的与试算不符", 409)
     if not spec or not quote:
         blockers.append("原始提醒缺少依据，无法核验")
         return event
     current = comparison(book.db, event, book.markets, book.now)
     if "batches" in spec and data.get("batch_id"):
-        current = next((b for b in current["batches"] if b["id"] == data["batch_id"]), None)
+        current = next(
+            (b for b in current["batches"] if b["id"] == data["batch_id"]), None
+        )
         check(current, "批次不属于该次提醒", 409)
     if not current["match"]:
         blockers.append(current.get("reason") or "原提醒条件已不满足")
@@ -304,10 +114,12 @@ def _signal(book, reference):
     row = book.db.execute(
         """SELECT id,timestamp,indicators FROM domestic_analysis_signals
         WHERE signal_type='buy' AND price_cny_per_gram=? AND timestamp>=? AND timestamp<?
+        AND (created_at IS NULL OR created_at<?)
         ORDER BY timestamp DESC,id DESC LIMIT 1""",
         (
             float(reference["price"]),
             datetime.fromtimestamp(reference["ts"]).isoformat(" "),
+            datetime.fromtimestamp(book.now + 1).isoformat(" "),
             datetime.fromtimestamp(book.now + 1).isoformat(" "),
         ),
     ).fetchone()
@@ -360,7 +172,9 @@ def _physical_step(book, channel, sellable, step, blockers):
         blockers.append("请核对实物批次和可售件数")
         return
     weight = weights.pop()
-    if step and (step % weight or sellable > weight * sum(lots.values()) or sellable % weight):
+    if step and (
+        step % weight or sellable > weight * sum(lots.values()) or sellable % weight
+    ):
         blockers.append("请按可售整件克重和件数试算")
 
 
@@ -385,10 +199,18 @@ def _channel_price(book, data, goal, blockers):
         blockers.append("缺少渠道买价" if buy else "缺少渠道回收价")
     elif quote["state"] != "live":
         blockers.append("渠道报价已过期")
-    price = number(data["price"], "假设价格") if "price" in data else D(actual) if actual else None
+    price = (
+        number(data["price"], "假设价格")
+        if "price" in data
+        else D(actual)
+        if actual
+        else None
+    )
     limit = number(data["limit"], "渠道限价") if "limit" in data else None
     if limit and any(
-        (p > limit if buy else p < limit) for p in (price, D(actual) if actual else None) if p is not None
+        (p > limit if buy else p < limit)
+        for p in (price, D(actual) if actual else None)
+        if p is not None
     ):
         blockers.append("渠道未到价")
     return channel, quote, price
@@ -433,12 +255,18 @@ def _sale_goal(book, goal, channel, ref, support, blockers):
         elif goal["hit"]:
             support.append("已达到本人设置的减仓条件")
         else:
-            blockers.append("减仓条件未满足" if goal["hit"] is False else "缺少核对减仓条件的有效报价")
+            blockers.append(
+                "减仓条件未满足"
+                if goal["hit"] is False
+                else "缺少核对减仓条件的有效报价"
+            )
         if (
             goal["hit"]
             and ref["state"] == "live"
             and any(
-                b["asset"] == goal["asset"] and not b["reason"] and D(ref["price"]) <= D(b["target"])
+                b["asset"] == goal["asset"]
+                and not b["reason"]
+                and D(ref["price"]) <= D(b["target"])
                 for b in book.budget["batches"]
             )
         ):
@@ -470,10 +298,17 @@ def _sale_limit(book, data, held, qty, step, price, fees, blockers):
     return sellable, maximum
 
 
-def _compare(qty, price, fees, buy, held, cost, balances, sellable, step, change, blockers):
+def _compare(
+    qty, price, fees, buy, held, cost, balances, sellable, step, change, blockers
+):
     alternatives = []
     scenario = None
-    if qty and price and fees.known and (buy or sellable is not None and qty <= min(held, sellable)):
+    if (
+        qty
+        and price
+        and fees.known
+        and (buy or sellable is not None and qty <= min(held, sellable))
+    ):
 
         def calculate(label, size, unit_price=price):
             return _scenario(label, size, unit_price, fees, buy, held, cost, balances)
@@ -491,7 +326,11 @@ def _compare(qty, price, fees, buy, held, cost, balances, sellable, step, change
         if change:
             for direction, sign in (("上涨", 1), ("下跌", -1)):
                 alternatives.append(
-                    calculate(direction + plain(change) + "%", qty, price * (1 + sign * change / 100))
+                    calculate(
+                        direction + plain(change) + "%",
+                        qty,
+                        price * (1 + sign * change / 100),
+                    )
                 )
     return scenario, alternatives
 
@@ -500,13 +339,28 @@ def _preview(book, data):
     side, asset = data["side"], data["asset"]
     buy = side == "buy"
     kind = _asset(book.db, asset)
-    check(not (buy and data.get("goal_id") or not buy and data.get("batch_id")), "条件与交易方向不符")
+    check(
+        not (buy and data.get("goal_id") or not buy and data.get("batch_id")),
+        "条件与交易方向不符",
+    )
     budget = book.budget
-    batch = next((b for b in budget["batches"] if b["id"] == data.get("batch_id")), None)
+    batch = next(
+        (b for b in budget["batches"] if b["id"] == data.get("batch_id")), None
+    )
     goal = next((g for g in book.goals if g["id"] == data.get("goal_id")), None)
-    check(not data.get("batch_id") or batch and batch["asset"] == asset, "请核对批次和标的", 409)
-    check(not data.get("goal_id") or goal and goal["asset"] == asset, "请核对减仓条件和标的", 409)
-    plan = next((p for p in budget["plans"] if batch and p["id"] == batch["plan_id"]), None)
+    check(
+        not data.get("batch_id") or batch and batch["asset"] == asset,
+        "请核对批次和标的",
+        409,
+    )
+    check(
+        not data.get("goal_id") or goal and goal["asset"] == asset,
+        "请核对减仓条件和标的",
+        409,
+    )
+    plan = next(
+        (p for p in budget["plans"] if batch and p["id"] == batch["plan_id"]), None
+    )
     balances = dict(
         total=budget["balance"],
         plan=plan and plan["balance"],
@@ -525,11 +379,25 @@ def _preview(book, data):
         risks.append("当前买入分析存在风险提示")
     if signal and signal["entry_ready"]:
         support.append("同价买入分析已有入场确认，仅作参考")
-    if cost is None:
-        risks.append("持仓成本未知，无法核算收益及均价")
-    if asset == "gold" and not store.gold_enabled(book.db) and store.previous_position(book.db):
+    if (
+        asset == "gold"
+        and not store.gold_enabled(book.db)
+        and store.previous_position(book.db)
+    ):
         blockers.append("旧持仓尚未核对")
     channel, quote, price = _channel_price(book, data, goal, blockers)
+    portfolio_quantity = held
+    if holding and holding.accounts:
+        selected = holding.accounts.get(channel)
+        if selected:
+            held, cost = selected.quantity, selected.cost
+        elif buy and channel:
+            held, cost = ZERO, ZERO
+        else:
+            # Hypothetical cash remains useful, but never use a different account's cost.
+            cost = None
+    if cost is None:
+        risks.append("持仓成本未知，无法核算收益及均价")
     fees = Fees(data)
     if not fees.known:
         blockers.append("缺少手续费，免手续费请填零")
@@ -554,7 +422,9 @@ def _preview(book, data):
     if buy:
         title = "加仓试算" if held else "首次买入试算"
         target = batch and batch["target"]
-        room = _buy_room(book, data, batch, ref, held, qty, support, blockers)
+        room = _buy_room(
+            book, data, batch, ref, portfolio_quantity, qty, support, blockers
+        )
         if batch and price and fees.known and step:
             maximum = fees.maximum(price, step, D(batch["available"]), room)
             if not maximum:
@@ -564,7 +434,9 @@ def _preview(book, data):
         goal = _sale_goal(book, goal, channel, ref, support, blockers)
         if goal and goal["kind"] == "price":
             target = goal["value"]
-        sellable, maximum = _sale_limit(book, data, held, qty, step, price, fees, blockers)
+        sellable, maximum = _sale_limit(
+            book, data, held, qty, step, price, fees, blockers
+        )
     capacity = maximum if not blockers else None
     if not qty:
         blockers.append("请填写试算数量")
@@ -605,12 +477,19 @@ def _preview(book, data):
         scenario=scenario,
         alternatives=alternatives,
     )
-    return dict(result, id=None, as_of=book.now, digest=hashlib.sha256(_json(result).encode()).hexdigest())
+    return dict(
+        result,
+        id=None,
+        as_of=book.now,
+        digest=hashlib.sha256(_json(result).encode()).hexdigest(),
+    )
 
 
 def _trigger(result):
     data = result["inputs"]
-    return _json([data.get(key) for key in ("asset", "side", "event_id", "batch_id", "goal_id")])
+    return _json(
+        [data.get(key) for key in ("asset", "side", "event_id", "batch_id", "goal_id")]
+    )
 
 
 def _original(row):
@@ -622,9 +501,10 @@ def save(db, result, *, automatic=False):
     trigger = _trigger(result)
     db.execute(
         """INSERT INTO decision_snapshots
-        (trigger_key,digest,visible_at,ledger_version,event_id,asset,side,inputs,result,automatic)
-        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(trigger_key,digest) DO NOTHING""",
+        (id,trigger_key,digest,visible_at,ledger_version,event_id,asset,side,inputs,result,automatic)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(trigger_key,digest) DO NOTHING""",
         (
+            next_public_id(db, "decision_snapshots"),
             trigger,
             result["digest"],
             result["as_of"],
@@ -638,7 +518,8 @@ def save(db, result, *, automatic=False):
         ),
     )
     row = db.execute(
-        "SELECT * FROM decision_snapshots WHERE trigger_key=? AND digest=?", (trigger, result["digest"])
+        "SELECT * FROM decision_snapshots WHERE trigger_key=? AND digest=?",
+        (trigger, result["digest"]),
     ).fetchone()
     return _original(row)
 
@@ -668,7 +549,8 @@ def _candidates(book):
         ).fetchone():
             data = dict(side="buy", asset=batch["asset"], batch_id=batch["id"])
             event = book.db.execute(
-                """SELECT max(event_id) FROM plan_hits WHERE batch_id=?""", (batch["id"],)
+                """SELECT max(event_id) FROM plan_hits WHERE batch_id=?""",
+                (batch["id"],),
             ).fetchone()[0]
             if event:
                 data["event_id"] = event
@@ -700,12 +582,14 @@ def _handled_manual_id(db, trigger, result):
         (trigger, _json(result["inputs"])),
     )
     for row in rows:
-        if _attention(json.loads(row["result"])) == attention and _has_valid_outcome(db, row["id"]):
+        if _attention(json.loads(row["result"])) == attention and _has_valid_outcome(
+            db, row["id"]
+        ):
             return row["id"]
     return None
 
 
-def discover(db, now):
+def discover(db, now, *, read_only=False):
     book = Book(db, now)
     items = []
     for data in _candidates(book):
@@ -721,7 +605,11 @@ def discover(db, now):
         if prior and _attention(_original(prior)) == _attention(result):
             selected = prior["id"]
         else:
-            selected = _handled_manual_id(db, trigger, result) if prior is None else None
+            if read_only:
+                return None
+            selected = (
+                _handled_manual_id(db, trigger, result) if prior is None else None
+            )
             if selected is None:
                 selected = save(db, result, automatic=True)["id"]
             db.execute(
@@ -828,14 +716,22 @@ def outcome(db, key, trade_id, reason, now):
         )
         inputs = json.loads(row["inputs"])
         channel = json.loads(trade["data"])["channel"]
-        check(not inputs.get("channel") or channel == inputs["channel"], "成交渠道不匹配", 409)
         check(
-            not trade["batch_id"] or not inputs.get("batch_id") or inputs["batch_id"] == trade["batch_id"],
+            not inputs.get("channel") or channel == inputs["channel"],
+            "成交渠道不匹配",
+            409,
+        )
+        check(
+            not trade["batch_id"]
+            or not inputs.get("batch_id")
+            or inputs["batch_id"] == trade["batch_id"],
             "成交已归入其他批次",
             409,
         )
         check(
-            not db.execute("SELECT 1 FROM decision_outcomes WHERE trade_id=?", (trade_id,)).fetchone(),
+            not db.execute(
+                "SELECT 1 FROM decision_outcomes WHERE trade_id=?", (trade_id,)
+            ).fetchone(),
             "该成交版本已关联",
             409,
         )

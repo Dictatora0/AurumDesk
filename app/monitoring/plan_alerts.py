@@ -5,6 +5,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 from app.collectors.funds import instrument, price_for
+from app.local_store import next_public_id
 
 from .events import queue, quiet_period
 from .notifications import trim_pending as trim_pending
@@ -53,9 +54,10 @@ def evaluate_plans(db, q, now, asset="gold"):
             batches=[{k: b[k] for k in ("id", "ordinal", "target")} for b in batches],
         )
         event = db.execute(
-            """INSERT INTO alert_events(at,rule,quote_id,contract,level,value,message,reason,night,notification,condition)
-            VALUES(?,?,?,'',1,?,?,?,?,?,?)""",
+            """INSERT INTO alert_events(id,at,rule,quote_id,contract,level,value,message,reason,night,notification,condition)
+            VALUES(?,?,?,?,'',1,?,?,?,?,?,?)""",
             (
+                next_public_id(db, "alert_events"),
                 now,
                 f"plan:{plan_id}",
                 q["id"],

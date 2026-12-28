@@ -1,13 +1,35 @@
 """Keep an audit trail of Mac transitions without recording network identifiers."""
 
 import json
+import sqlite3
+from contextlib import contextmanager
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.collectors.markets import SPOT
-from app.local_store import preference
+from app.local_store import connect, preference
 from config import settings
+
+
+class NativeBusy(Exception):
+    """The native transaction did not commit. Retrying its input is safe."""
+
+
+@contextmanager
+def native_write():
+    # SQLite can wait both at BEGIN IMMEDIATE and at COMMIT. Leave headroom
+    # below the menu bar's four-second HTTP timeout for both waits and the work.
+    try:
+        with connect(write=True, timeout=1) as db:
+            yield db
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 0xFF in (
+            sqlite3.SQLITE_BUSY,
+            sqlite3.SQLITE_LOCKED,
+        ):
+            raise NativeBusy from exc
+        raise
 
 
 class MacEvent(BaseModel):

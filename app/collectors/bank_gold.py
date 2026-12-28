@@ -10,6 +10,7 @@ import subprocess
 
 from app.collectors.markets import SH
 from app.ledger.core import check, number, plain
+from app.market_quality import CHANNEL_TTL, public_reference
 from config import OFFLINE
 
 SOURCES = {
@@ -35,7 +36,7 @@ def reference(ask, bid, day, at, now):
         bid=plain(sell),
         day=day,
         at=at,
-        fresh=at is not None and now - at <= 300,
+        fresh=at is not None and now - at <= CHANNEL_TTL,
     )
 
 
@@ -164,8 +165,5 @@ def board():
         return dict(
             offline=False,
             fetched=fetched,
-            items=[
-                dict(q, fresh=bool(q.get("fresh") and 0 <= now - q["at"] <= 300))
-                for q in rows
-            ],
+            items=[public_reference(q, fetched, now) for q in rows],
         )

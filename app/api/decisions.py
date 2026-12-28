@@ -71,7 +71,9 @@ def goals():
 def add(goal: Goal):
     with connect(write=True) as db:
         store.require_version(db, goal.version)
-        key = decisions.add_goal(db, goal.asset, goal.channel, goal.kind, goal.value, int(time.time()))
+        key = decisions.add_goal(
+            db, goal.asset, goal.channel, goal.kind, goal.value, int(time.time())
+        )
         return dict(id=key, version=store.bump(db))
 
 
@@ -100,12 +102,22 @@ def preview(request: Preview):
 def save(request: Preview):
     with connect(write=True) as db:
         result = request.calculate(db)
-        check(request.digest is None or request.digest == result["digest"], "试算依据已变，请重新核对", 409)
+        check(
+            request.digest is None or request.digest == result["digest"],
+            "试算依据已变，请重新核对",
+            409,
+        )
         return decisions.save(db, result)
 
 
 @router.post("/discover")
 def discover():
+    # Most ticks see the same conditions. Acquire a writer only on a transition
+    # and recalculate from that transaction before persisting the decision.
+    with connect() as db:
+        items = decisions.discover(db, int(time.time()), read_only=True)
+        if items is not None:
+            return dict(items=items)
     with connect(write=True) as db:
         return dict(items=decisions.discover(db, int(time.time())))
 
@@ -125,4 +137,6 @@ def detail(key: Key):
 @router.post("/{key}/outcomes")
 def outcome(key: Key, result: Outcome):
     with connect(write=True) as db:
-        return decisions.outcome(db, key, result.trade_id, result.reason, int(time.time()))
+        return decisions.outcome(
+            db, key, result.trade_id, result.reason, int(time.time())
+        )

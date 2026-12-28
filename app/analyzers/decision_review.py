@@ -5,7 +5,9 @@ from datetime import datetime
 from decimal import Decimal as D, localcontext
 from app.collectors.markets import SH
 from app.ledger import store
-from app.ledger.budgets import cash
+from app.ledger.settlement import receipt, settle
+from app.ledger.sizing import Fees
+from app.market_quality import CHANNEL_TTL, plan_reference
 from app.ledger.core import money, plain, check
 from .weekly import midnight, ONE
 
@@ -49,7 +51,9 @@ def journal(db, start, end, now):
                 counted.add(outcome["trade_id"])
                 valid.append((outcome["trade_id"], json.loads(outcome["data"])))
         quantity = sum((D(e["quantity"]) for _, e in valid), ZERO)
-        paid = sum((cash(e) for _, e in valid), ZERO)
+        receipts = [receipt(e) for _, e in valid]
+        paid = sum((r.cash for r in receipts), ZERO)
+        gross = sum((r.gross for r in receipts), ZERO)
         fees = sum((D(e["fee"]) for _, e in valid), ZERO)
         intended = (
             abs(D(scenario["cash"])) if scenario.get("cash") is not None else None
@@ -63,7 +67,7 @@ def journal(db, start, end, now):
                 - int(
                     datetime.fromisoformat(quote["at"]).replace(tzinfo=SH).timestamp()
                 )
-                > 300
+                > CHANNEL_TTL
             )
         )
         if invalid_sequences - linked_sequences:
@@ -94,11 +98,7 @@ def journal(db, start, end, now):
                 expired=stale,
                 target=snapshot.get("target"),
                 channel_limit=snapshot.get("inputs", {}).get("limit"),
-                fill_price=plain(
-                    (paid - fees if r["side"] == "buy" else paid + fees) / quantity
-                )
-                if quantity
-                else None,
+                fill_price=plain(gross / quantity) if quantity else None,
                 event=r["event_id"],
                 quantity=plain(quantity),
                 trades=[i for i, _ in valid],
@@ -151,7 +151,9 @@ def compare(db, key, horizon, slippage, now):
 
 
 def _compare(db, key, horizon, slip, now):
-    r = db.execute("SELECT * FROM decision_snapshots WHERE id=?", (key,)).fetchone()
+    r = db.execute(
+        "SELECT * FROM decision_snapshots WHERE id=? AND visible_at<=?", (key, now)
+    ).fetchone()
     check(r, "找不到该版本", 404)
     case = json.loads(r["result"])
     inp = json.loads(r["inputs"])
@@ -172,8 +174,13 @@ def _compare(db, key, horizon, slip, now):
     def gap(reason, state="missing"):
         return dict(info, state=state, reason=reason)
 
-    from .personal_decision import Fees
-
+    for source in ("reference", "channel_quote"):
+        quote = case.get(source) or {}
+        if any(
+            (quote.get(k) or 0) > start
+            for k in ("ts", "known_at", "received", "created")
+        ):
+            return gap("留存的报价在判断时尚未获知")
     fees = Fees(inp)
     if not channel or not fees.known or not inp.get("step") or inp.get("price"):
         return gap("缺当时的真实渠道、交易单位或费用依据，假设报价不可验证")
@@ -202,7 +209,7 @@ def _compare(db, key, horizon, slip, now):
         if 0
         <= q["created"]
         - int(datetime.fromisoformat(q["at"]).replace(tzinfo=SH).timestamp())
-        <= 300
+        <= CHANNEL_TTL
     ]
     buy = r["side"] == "buy"
     field = "ask" if buy else "bid"
@@ -231,14 +238,15 @@ def _compare(db, key, horizon, slip, now):
         qty = qty // step * step
         gross = D(money(fill * qty))
         fee = fees.cost(gross) if qty else ZERO
-        if (buy and (gross + fee > available or gross + fee > funds)) or (
-            not buy and (qty > starting or gross <= fee)
+        cashflow = settle(r["side"], gross, fee).flow
+        exceeds_limit = limit is not None and (fill > limit if buy else fill < limit)
+        if (
+            (buy and -cashflow > min(available, funds))
+            or (not buy and (qty > starting or cashflow <= 0))
+            or exceeds_limit
         ):
-            qty = gross = fee = ZERO
-        if limit is not None and qty and (fill > limit if buy else fill < limit):
-            qty = gross = fee = ZERO
+            qty = gross = fee = cashflow = ZERO
         signed = qty if buy else -qty
-        cashflow = (-gross if buy else gross) - fee
         peak = funds + starting * D(marks[0]["bid"])
         dd = ZERO
         for q in marks:
@@ -256,17 +264,20 @@ def _compare(db, key, horizon, slip, now):
 
     requested = D(case.get("executable_quantity") or 0)
     plan = None
+    plan_note = "无同期计划目标或合格参考价，原计划不可验证"
     if buy and case.get("target") and case.get("batch"):
         # Replay a batch only with a new valid reference for this instrument.
         symbol = "Au99.99" if r["asset"] == "gold" else r["asset"]
-        ref = db.execute(
-            """SELECT price FROM quotes WHERE symbol=? AND quality='ok'
-            AND ts>? AND received>? AND received<=? AND ts<=? ORDER BY received DESC,id DESC LIMIT 1""",
-            (symbol, start, start, entry["created"], entry["created"]),
-        ).fetchone()
-        if ref and entry["created"] - start <= 300:
+        ref = (
+            plan_reference(db, symbol, start, entry["created"])
+            if entry["created"] - start <= CHANNEL_TTL
+            else None
+        )
+        if ref and not ref["eligible"]:
+            plan_note = ref["reason"] + "，原计划不可验证"
+        if ref and ref["eligible"]:
             plan_qty = ZERO
-            if D(str(ref[0])) <= D(case["target"]):
+            if D(str(ref["price"])) <= D(case["target"]):
                 plan_qty = fees.maximum(fill, step, available)
             plan = simulate(plan_qty)
     return dict(
@@ -280,7 +291,7 @@ def _compare(db, key, horizon, slip, now):
         decision=simulate(requested),
         hold=simulate(ZERO),
         plan=plan,
-        plan_note=None if plan else "无同期计划目标或合格参考价，原计划不可验证",
+        plan_note=None if plan else plan_note,
     )
 
 
@@ -325,7 +336,7 @@ def _actual(db, row, replay, now):
     )
     for mark in marks:
         when = int(datetime.fromisoformat(mark["at"]).replace(tzinfo=SH).timestamp())
-        if 0 <= mark["created"] - when <= 300:
+        if 0 <= mark["created"] - when <= CHANNEL_TTL:
             break
     else:
         return None, "缺评估日同渠道卖价"
@@ -340,8 +351,8 @@ def _actual(db, row, replay, now):
             and t["asset"] == row["asset"]
         ):
             return None, "渠道不匹配或报价早于成交"
-        value = D(data["quantity"]) * D(mark["bid"]) - cash(data)
-        result += value if row["side"] == "buy" else -value
+        value = D(data["quantity"]) * D(mark["bid"])
+        result += receipt(data).flow + (value if row["side"] == "buy" else -value)
     return money(result), None
 
 
@@ -374,6 +385,7 @@ def performance(db, days, horizon, slippage, now):
                     state=replay["state"],
                     channel=replay["channel"],
                     reason=replay.get("reason"),
+                    plan_note=replay.get("plan_note"),
                     vs_hold=money(against_hold),
                     vs_plan=money(against_plan),
                     actual=filled,

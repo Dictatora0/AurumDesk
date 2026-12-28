@@ -45,16 +45,20 @@ async def collect_system_metrics():
 
 
 async def evaluate_alerts():
-    """Background task to evaluate alert rules every 60 seconds."""
+    """Check for outstanding overnight digests every 15 seconds."""
+    from app.monitoring.events import run_digest
+
     runtime_state.mark_loop_running("alerts_loop", True)
     while True:
         try:
             runtime_state.mark_loop_iteration_started("alerts_loop")
-            from app.local_store import connect
-            from app.monitoring.events import digest
-            import time
-            with connect(write=True) as db:
-                digest(db, int(time.time()))
+            worker = asyncio.create_task(asyncio.to_thread(run_digest))
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # Drain an in-progress SQLite transaction before shutdown.
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
             runtime_state.mark_loop_iteration_success("alerts_loop")
             await asyncio.sleep(15)
         except Exception as e:
@@ -126,6 +130,7 @@ def create_app() -> FastAPI:
 
     from app.access import LocalAccess
     from app.api.markets import router as markets_router
+    from app.monitoring.recovery import NativeBusy, native_write
     app.add_middleware(LocalAccess)
     app.include_router(markets_router)
     from app.api.ledger import router as ledger_router
@@ -150,6 +155,14 @@ def create_app() -> FastAPI:
     async def ledger_error(request, exc):
         return JSONResponse({"detail":str(exc)},status_code=exc.status,headers={"Cache-Control":"no-store"})
 
+    @app.exception_handler(NativeBusy)
+    async def native_busy(request, exc):
+        return JSONResponse(
+            {"detail": "数据库正忙，请稍后重试"},
+            status_code=503,
+            headers={"Retry-After": "1"},
+        )
+
     @app.get("/favicon.ico")
     def favicon():
         return Response(content='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#163a31"/><path fill="#dfb751" d="M12 5h8l3 9H9zM6 16h8l2 10H3zm12 0h8l3 10H18z"/></svg>',media_type="image/svg+xml")
@@ -159,11 +172,10 @@ def create_app() -> FastAPI:
         return {"pid":os.getpid()}
 
     @app.post("/native/wake")
-    async def resume():
-        from app.local_store import connect
+    def resume():
         from app.monitoring.recovery import cutover
         from app.scheduler import state
-        with connect(write=True) as db:
+        with native_write() as db:
             cutover(db, int(datetime.now().timestamp()))
         if state.scheduler and state.scheduler.running:
             state.scheduler.modify_job("collect_job",next_run_time=datetime.now())
@@ -195,28 +207,38 @@ def create_app() -> FastAPI:
         def home():
             return RedirectResponse("/today", headers={"Cache-Control": "no-store"})
 
-        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+        def dashboard(name):
+            with open(os.path.join(static_dir, name + ".html"), encoding="utf-8") as page:
+                content = page.read()
+            if os.environ.get("GOLDPRICE_PREVIEW") == "1":
+                content = content.replace("<title>", "<title>源码预览 · ", 1).replace(
+                    "<body>",
+                    '<body><div class="preview-banner">源码预览 · 独立数据库 · 系统通知关闭</div>',
+                    1,
+                )
+            return HTMLResponse(content, headers={"Cache-Control": "no-store"})
 
         @app.get("/today")
+        @app.get("/static/today.html", include_in_schema=False)
         def today_page():
-            with open(os.path.join(static_dir, "today.html"), encoding="utf-8") as page:
-                return HTMLResponse(page.read(), headers={"Cache-Control": "no-store"})
+            return dashboard("today")
 
         @app.get("/review")
+        @app.get("/static/review.html", include_in_schema=False)
         def review_page():
-            with open(os.path.join(static_dir,"review.html"),encoding="utf-8") as page:
-                return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
+            return dashboard("review")
 
         @app.get("/ledger")
+        @app.get("/static/ledger.html", include_in_schema=False)
         def ledger_page():
-            with open(os.path.join(static_dir,"ledger.html"),encoding="utf-8") as page:
-                return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
+            return dashboard("ledger")
 
         @app.get("/monitor")
+        @app.get("/static/monitor.html", include_in_schema=False)
         def monitor_page():
-            with open(os.path.join(static_dir,"monitor.html"),encoding="utf-8") as page:
-                return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
+            return dashboard("monitor")
 
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
     else:
         logger.warning("Static directory not found: %s", static_dir)
 

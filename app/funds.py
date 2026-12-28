@@ -7,7 +7,14 @@ import time
 
 from app.collectors.funds import CATALOG, fetch, instrument, price_for
 from app.collectors.markets import SH
-from app.local_store import connect, preference
+from app.local_store import connect, next_public_id, preference
+from app.market_quality import (
+    ETF_TTL,
+    NAV_TRIGGER_DAYS,
+    NAV_VALUATION_DAYS,
+    assess,
+    etf_session as session,
+)
 from app.monitoring.events import queue, quiet_period
 from app.monitoring.plan_alerts import evaluate_plans
 from app.monitoring.recovery import disconnected
@@ -18,36 +25,35 @@ def local(ts):
     return datetime.fromtimestamp(ts, SH)
 
 
-def session(ts):
-    t = local(ts)
-    m = t.hour * 60 + t.minute
-    return t.weekday() < 5 and (570 <= m <= 690 or 780 <= m <= 900)
-
-
 def latest(db, key):
     return db.execute(
-        """SELECT q.*,n.day,n.revision,n.known_at FROM fund_feeds f
-        JOIN quotes q ON q.id=f.quote_id
-        LEFT JOIN fund_nav_versions n ON n.quote_id=q.id WHERE f.asset=?""",
+        """SELECT q.*,n.day,n.revision,n.known_at,n.received AS nav_received,
+        n.reason AS nav_reason,f.enabled,f.error FROM fund_feeds f
+        JOIN quotes q ON q.id=f.quote_id AND q.symbol=f.asset
+        LEFT JOIN fund_nav_versions n ON n.quote_id=q.id AND n.asset=q.symbol WHERE f.asset=?""",
         (key,),
     ).fetchone()
 
 
-def quote_data(q):
+def quote_data(q, now, *, after, offline):
     if not q:
         return None
-    return dict(
+    item = assess(
+        q["symbol"],
+        q,
+        now,
+        after=after,
+        offline=offline,
+        enabled=q["enabled"],
+        error=q["error"],
+    )
+    item.update(
         price=price_for(q["symbol"], str(q["price"])),
-        source=q["source"],
         at=q["day"] or local(q["ts"]).strftime("%Y-%m-%d %H:%M:%S"),
-        ts=q["ts"],
-        received=q["received"],
-        known_at=q["known_at"],
-        revision=q["revision"],
         mode="share",
         auto=True,
-        quality=q["quality"],
     )
+    return item
 
 
 def update_feed(db, key, now, error=None, quote_id=None):
@@ -79,9 +85,10 @@ def evaluate_rules(db, key, q, now):
         msg = f"{asset.label} · {kind} {price_for(key, str(price))} 元/份 {'≤' if below else '≥'} {rule['threshold']}"
         job = None if night else queue(db, now, "基金到价 · " + asset.name, msg)
         db.execute(
-            """INSERT INTO alert_events(at,rule,quote_id,contract,level,value,message,reason,night,notification)
-            VALUES(?,?,?,'',1,?,?,?,?,?)""",
+            """INSERT INTO alert_events(id,at,rule,quote_id,contract,level,value,message,reason,night,notification)
+            VALUES(?,?,?,?,'',1,?,?,?,?,?)""",
             (
+                next_public_id(db, "alert_events"),
                 now,
                 f"fund:{rule['id']}",
                 q["id"],
@@ -129,7 +136,7 @@ def record(sample, now, *, backfill=False):
                 "revision"
                 if previous
                 else "history"
-                if backfill or not new_day or age > 3
+                if backfill or not new_day or age > NAV_TRIGGER_DAYS
                 else "new"
             )
             trigger = reason == "new"
@@ -155,10 +162,10 @@ def record(sample, now, *, backfill=False):
                 not backfill
                 and session(ts)
                 and session(now)
-                and now - ts <= 120
+                and now - ts <= ETF_TTL
                 and ts >= after
             )
-            if not trigger and (local(ts).hour < 15 or age > 7):
+            if not trigger and (local(ts).hour < 15 or age > NAV_VALUATION_DAYS):
                 return update_feed(db, key, now, "非交易窗口或报价过期")
             # The exchange also publishes snapshots after 15:00. Keep those for
             # valuation but never turn them into fresh crossing events.
@@ -179,8 +186,9 @@ def record(sample, now, *, backfill=False):
         update_feed(db, key, now, quote_id=qid if current else None)
         if trigger:
             q = latest(db, key)
-            evaluate_rules(db, key, q, now)
-            evaluate_plans(db, q, now, asset=key)
+            if assess(key, q, now, after=after)["eligible"]:
+                evaluate_rules(db, key, q, now)
+                evaluate_plans(db, q, now, asset=key)
         return qid
 
 
@@ -188,23 +196,14 @@ def overview(db):
     now = int(time.time())
     rows = {r["asset"]: r for r in db.execute("SELECT * FROM fund_feeds")}
     after = int(preference(db, "live_after", "0"))
+    offline = disconnected(db, now)
     items = []
     for key, item in CATALOG.items():
         state = dict(rows.get(key, {}))
-        q = quote_data(latest(db, key))
+        q = quote_data(latest(db, key), now, after=after, offline=offline)
         error = state.get("error")
         active = bool(state.get("enabled", 1))
-        live = bool(
-            q
-            and not item.share
-            and active
-            and not error
-            and session(now)
-            and q["quality"] == "ok"
-            and 0 <= now - q["ts"] <= 120
-            and q["ts"] >= after
-            and not disconnected(db, now)
-        )
+        live = bool(q and not item.share and q["eligible"])
         history = [
             dict(r)
             for r in db.execute(
@@ -214,7 +213,13 @@ def overview(db):
             )
         ]
         stale = bool(
-            q and (local(now).date() - date.fromisoformat(q["at"][:10])).days > 7
+            q
+            and (
+                q["known_at"] > now
+                or not 0
+                <= (local(now).date() - date.fromisoformat(q["at"][:10])).days
+                <= NAV_VALUATION_DAYS
+            )
         )
         items.append(
             dict(
