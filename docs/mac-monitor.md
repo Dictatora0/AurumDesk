@@ -1,36 +1,53 @@
-# AurumDesk 金衡的 Mac 本地监控
+# Mac 安装、行情监控与恢复
 
-**适用于 1.6.0，工作库 v9。** 2026-12-27 更新。参阅[个人助手使用指南](personal.md)和[本轮验收记录](personal-acceptance.md)。下文旧版测试结果保留原日期。
+[文档目录](README.md) · [个人使用指南](personal.md) · [开发与打包](development.md) · [当前版本验收](acceptance-1.7.md)
 
-**行情监控仍在试运行，尚未通过正式启用验收。** 2026-12-26 在本机完成安装和初验。七项场景中的①至⑤和⑦已按相应方式验证。⑥仍缺部分实机记录。首次通知被拒，允许后已实测横幅及点击打开看板。七项场景全部通过后还要在外盘正常交易的夜晚完成一次实测。
+**行情监控仍在试运行。** 2026-12-26 的七项场景中，设备恢复仍缺部分实机记录，正常交易夜的连续采集也待验证。关闭浏览器后，采集与已有提醒可继续运行。电脑睡眠或断网可能中断采集。
 
-菜单栏的 **打开个人账本** 可登记期初、导入历史或逐笔记账，详见[个人账本使用说明](ledger.md)。选择 **黄金 ETF 与联接基金** 可查看[独立基金行情、提醒和申购](funds.md)。投资金和已接入的基金均支持[分批计划](plans.md)。选择 **周报与复盘** 可查看[个人周报、策略复盘与预测验证](review.md)。本版没有交易下单功能。
+## 首次安装
 
-1.5.1 的后台占用对比、心跳写入频率和只读采样方法见 [Mac 常驻资源实测](runtime.md)。
+1. 1.7.2 的构建号为 11，应用清单声明最低系统为 macOS 13.0。当前构建适用于 Apple Silicon，采用本机临时签名，未经 Apple 公证。核对[归档与校验值](acceptance-1.7.md#归档校验)。
+2. 首次安装时将解压后的 `AurumDesk.app` 放入 `~/Applications/` 后打开。应用常驻菜单栏，点金价选择「今日」。已有旧版用户先看下节。
+3. 确认应用打开的是预期工作库。空账本可以只看行情，之后再[登记期初或导入明细](ledger.md#第一次建立账本)。权限与测试提醒见[从菜单栏开始](#从菜单栏开始)。
 
 ## 从 GoldPrice 升级
 
-从 1.5.2 起，应用名为 **AurumDesk（金衡）**。如从源码安装，请先完成[构建与自检](#开发与复测)。
+从 1.5.2 起，应用名为 **AurumDesk（金衡）**。如从源码安装，请先完成[构建与自检](development.md#构建-mac-应用)。
 
-1. **首次安装**时将构建好的应用放到 `~/Applications/AurumDesk.app`。如果原来已装有 GoldPrice，请按下一步升级。
-2. **从旧版升级**时先退出旧应用，保留可回退的副本。建议将新版安装到原位置 `~/Applications/GoldPrice.app`。本机实测，已登记的登录项依赖原始路径，移动到新路径后重新注册会失败。新版的应用名和进程名仍为 AurumDesk。
-3. 旧版路径安装好后，如新名称尚未被占用，可执行 `ln -s GoldPrice.app "$HOME/Applications/AurumDesk.app"`。这样可通过新名称启动同一份应用。后续升级请替换实际应用，保留链接。系统登录项列表可能仍显示 GoldPrice。
-4. 打开 AurumDesk，按升级前的偏好核对「登录时启动」和通知权限。从新菜单打开看板，确认原有记录可用。升级前的浏览器会话会失效。
+1. 从菜单栏退出原应用，确认服务已停止。保留原应用和[工作库一致性快照](#恢复演练)，核对备份日期、流水和申购状态。
+2. 用新版替换原位置的应用。原来使用 `~/Applications/GoldPrice.app` 的用户建议沿用该路径。本机曾在移动后重新注册登录项时失败。已使用 `~/Applications/AurumDesk.app` 的用户可以继续沿用该路径。
+3. 仅在实际应用仍为 `~/Applications/GoldPrice.app`，且新名称尚未被占用时，可执行 `ln -s GoldPrice.app "$HOME/Applications/AurumDesk.app"`。后续升级时替换实际应用，保留链接。系统登录项可能仍显示 GoldPrice。
+4. 打开 AurumDesk，核对「登录时启动」和通知权限。从菜单进入看板，确认原记录可用。升级前的浏览器会话会失效。
 
-新旧版本共用 `local.goldprice.monitor`、`~/Library/Application Support/GoldPrice/` 和原工作库路径。1.6 首次启动会将已知旧库升级到 v9，从 v5 直接升级的快照文件名为 `before-notifications-*.db`。旧包只可搭配升级前的工作库。请保留原目录，账本、计划和行情无需重新导入。已有脚本可继续使用 `GOLDPRICE_*` 环境变量。跨夜报告会将更名前后的测试通知都与正式提醒分开统计。
+新旧版本共用应用标识 `local.goldprice.monitor` 和工作目录 `~/Library/Application Support/GoldPrice/`。1.6 和 1.7 系列共用 v9。旧库首次升级时会校验现有迁移版本和摘要。不支持 v9 的旧包只可搭配相应的旧库快照。请保留原目录，账本、计划和行情无需重新导入。
+
+## 启动和停止
+
+平时打开已安装的应用即可启动监控。要结束监控，请从菜单栏退出应用。只关闭网页会保留后台采集。退出后再次启动，需要从菜单栏重新进入网页。
+
+在源码目录也可以双击[启动金衡.command](../启动金衡.command)或[停止金衡.command](../停止金衡.command)。这两个入口调用 macOS 管理安装版，不依赖 Python，也不会安装新版本或更改登录项。
+
+| 在项目根目录执行 | 效果 |
+| --- | --- |
+| `./manage.sh app status` | 查看应用版本、实际路径和菜单栏进程状态。行情采集情况另见[运行自检](#查看运行自检) |
+| `./manage.sh app start` | 启动安装版，已运行时沿用当前实例 |
+| `./manage.sh app restart` | 等待正常退出，再从原路径启动 |
+| `./manage.sh app stop` | 请求正常退出，重复执行不会启动应用 |
+
+脚本在 `~/Applications/` 和 `/Applications/` 中识别 AurumDesk 与 GoldPrice，并检查应用标识和链接指向。若运行的是构建目录里的副本或有多份应用同时运行，脚本会中止。请先从相应菜单栏退出多余的副本。预览仓库里的网页改动请用[隔离预览](development.md#隔离预览)。
 
 ## 从菜单栏开始
 
-1. 打开 `~/Applications/AurumDesk.app`。菜单栏主价默认显示 Au99.99，可切换国际现货。选择 **今日** 打开组合概览。数字旁的圆点表示目前当前主价缺少可用于判断的有效报价。展开查看来源状态、最近一次通知的提交结果和其他品种。
-2. 选择 **打开行情看板**。行情监控页可以切换官方日线和分时，提醒设置页可以添加、暂停、编辑、删除规则或修改静默时段。活动记录页可以查触发依据、投递、旧版报价、采集中断和备份。关闭网页不影响采集。
+1. 打开安装好的 AurumDesk。菜单栏主价默认显示 Au99.99，可切换国际现货。选择 **今日** 打开组合概览。数字旁的圆点表示当前主价缺少可用于判断的有效报价。展开查看来源状态、最近一次通知的提交结果和其他品种。
+2. 选择 **打开行情看板**。在「行情监控」切换分时、K 线与收盘线。标题旁的「提醒设置」用于增删规则和修改静默时段，「运行自检」查看设备和来源状态，「活动记录」查看触发依据与投递。页面底部「数据与运行状态」列出备份、历史报价和同步记录。关闭网页不影响采集。
 3. 选择 **通知设置**，在系统设置的「通知 → AurumDesk」打开「允许通知」，再选 **测试本机通知**。核对横幅、点击后能否进入对应详情以及活动记录中的状态。检查专注模式和横幅设置。显示「系统已接受」只能证明请求被接收，无法证明横幅已展示或已阅读。
-4. **登录时启动** 已在这台 Mac 上注册，可在菜单中关闭。**接电时夜间持续监控** 默认关闭。打开后仅在接电、静默时段内且后台可用时阻止闲置睡眠，允许熄屏。拔电、结束时段、关闭开关或退出时释放。合盖、手动睡眠、断网、关机仍可能漏采。选择 **退出 AurumDesk** 会停止它启动的服务。
+4. 按需启用 **登录时启动**。若菜单提示需审批，在系统设置中允许登录项。**接电时夜间持续监控** 默认关闭。打开后仅在接电、静默时段内且后台可用时阻止闲置睡眠，允许熄屏。拔电、结束时段、关闭开关或退出时释放。合盖、手动睡眠、断网、关机仍可能漏采。选择 **退出 AurumDesk** 会停止它启动的服务。
 
 服务只监听本机回环地址，默认端口 8000，被占用时另选端口。菜单栏用 60 秒内有效的一次性凭据建立最长 24 小时的浏览器会话。会话失效或服务重启后请重新从菜单进入。请勿分享入口链接、`monitor.instance`、个人数据库或备份。所有通知通过本机应用处理。获取公开行情需要联网。
 
 ## 查看运行自检
 
-在看板顶部选择 **运行自检**。可直接核对登录项、监控网络、供电、夜间防睡眠和本机通知。黄色提示列出跨夜实测前还缺的条件。绿色提示仅表示当前条件就绪。注册了登录项仍需实际重新登录验证。网络已连接表示 macOS 有可用网络路径，无法保证每个数据源都有响应。
+在「行情监控」标题旁选择 **运行自检**。可直接核对登录项、监控网络、供电、夜间防睡眠和本机通知。黄色提示列出跨夜实测前还缺的条件。绿色提示仅表示当前条件就绪。注册了登录项仍需实际重新登录验证。网络已连接表示 macOS 有可用网络路径，无法保证每个数据源都有响应。
 
 - 展开 **各行情源请求与故障**，查看四路原始行情最近请求时间和上游有效时间。某一路失败会持续显示，直到这一路重新成功返回。已知休市的跳过轮次不会清除错误。请求恢复后仍需检查报价时间、休市状态和有效性。升级后首次轮询前会显示等待采集。
 - 展开 **设备事件与恢复记录**，可区分显示器熄屏、系统睡眠、网络断开、唤醒、接电与电池。只记录时间、类型和去重编号，不保存网络名称或地址。工作库保留最近 256 条设备事件，看板显示最近 30 条。读数依赖菜单栏与服务的正常通信。
@@ -41,7 +58,7 @@
 
 默认每 30 秒采集一轮。每路保留上游时间和接收时间。已知休市的原始品种每小时最多尝试一次，开市后恢复正常频率。重复、迟到、时间异常或失效的报价不会作为新的有效行情触发。两次采样之间没有收到的波动无法还原。
 
-| 品种与单位 | 首版接入和时效上限 | 2026-12-26 的核验边界 |
+| 品种与单位 | 接入来源和时效上限 | 2026-12-26 的核验边界 |
 | --- | --- | --- |
 | Au99.99，元/克 | 东方财富 `118.AU9999`，备用新浪 `SGE_AU9999`，300 秒 | 主源实测出现空响应，备用返回了带日期的同合约报价。周末只展示原时间。分时禁止用日线、Au(T+D) 或外盘补位 |
 | XAU/USD，美元/金衡盎司 | [Gold API 的 XAU 指示价](https://api.gold-api.com/price/XAU)，180 秒 | 核对 XAU、美元和带时区的更新时间。休市仍可能返回更新的时间戳，开市时的连续性与实际延迟待测 |
@@ -53,7 +70,7 @@
 
 ### 试运行提醒
 
-暂用以下可编辑阈值。美元现货和人民币折算分别按上涨、下跌设置，共 12 条预设规则。它们用于测试提醒频率。
+在「行情监控 → 提醒设置」点「添加规则」或「编辑」。可在保存前做[历史模拟](personal.md#预警历史模拟)。新库对美元现货与人民币折算分别按上涨、下跌设置，共 12 条可编辑的预设规则，便于试验提醒频率。
 
 | 回看窗口 | 普通 | 重大 |
 | --- | --- | --- |
@@ -63,19 +80,35 @@
 
 - 可自行设置国内到价或纽约期金规则。另有内置的国内 60 分钟绝对涨跌 5% 提醒。滚动窗口缺少合格基准时等待采样。
 - 同轮美元价与折算价同时触发时合并。持续越线不重发，回落后再越线可重新触发。普通提醒从成功提交时起默认冷却 30 分钟，冷却期间再越线只记事件。升级重大可直接提交。
-- 投资金分批到价只使用新收到的有效国内行情。同一计划新到价的批次合并提醒，重新越线后可以再次触发。静默期仅记事件。点击分批通知打开对应计划。
+- 投资金分批到价只使用新收到的有效国内行情。同一计划新到价的批次合并提醒，重新越线后可以再次触发。静默期仅记事件。点通知先查看触发时和当前情况，再从详情进入[对应计划](plans.md#什么时候会收到通知)。
 - [基金提醒](funds.md)按代码和份额类别独立判断，ETF 使用有效的场内报价，联接基金在首次采到新公布的单位净值时判断。收盘参考、手动报价和净值修订不会触发提醒。
 - 默认北京时间 23:00–07:00 普通事件静默，重大事件仍尝试提交。起止相同可关闭静默，此时也没有夜间防睡眠时段。夜间有事件才生成晨间摘要，每夜最多一份。明确失败最多尝试三次，回执丢失标记未知，权限被拒可在系统设置修复。
 
 ## 数据与恢复
 
-工作目录为 `~/Library/Application Support/GoldPrice/`。工作库 `monitor.db`、备份 `backups/`、启动日志 `startup.log` 和运行日志 `logs/` 均在此。项目原库 `data/gold_price.db` 保留，首次迁移前的一致性快照为 `backups/before-v1-*.db`。账本升级和确认导入前的备份分别为 `backups/before-ledger-*.db` 和 `backups/before-import-*.db`。从第二阶段升级分批计划前会创建 `backups/before-plans-*.db`。从第三阶段升级基金功能前会创建 `backups/before-funds-*.db`。第四阶段升级到版本 5 时会创建 `backups/before-review-*.db`。备份任务默认在系统时间 02:00 运行，机器休眠时应检查下次备份是否成功。请定期核对备份空间。
+选择菜单栏「查看本地日志」可打开 `~/Library/Application Support/GoldPrice/`。该目录包含个人数据和本机授权信息，请勿整目录分享。
+
+| 文件或目录 | 用途 |
+| --- | --- |
+| `monitor.db` | 正式 SQLite 工作库，保存行情、提醒、账本、计划、预算和判断 |
+| `monitor.instance`、`monitor.lock` | 运行实例信息与单实例锁。实例文件含访问凭据 |
+| `startup.log`、`logs/` | 启动输出和运行日志。排障时先核对时间和错误，再按需脱敏 |
+| `backups/gold_price_*.db` | 默认每天系统时间 02:00 计划备份。机器睡眠或程序退出后应核对最近一次成功时间 |
+| `backups/before-import-*.db` | 确认导入交易之前的快照 |
+| `backups/before-v1-*.db` | 从旧行情库首次迁移前的快照。原库保留 |
+| `backups/before-<步骤>-*.db` | 工作库升级前的快照，按第一项待执行的迁移命名 |
+
+工作库从 v1 到 v9 依次增加 `ledger`、`plans`、`funds`、`review`、`notifications`、`channels`、`budgets` 和 `decisions`。例如 v5 直接升到 v9 时，升级前快照名为 `before-notifications-*.db`。一次跨多个版本的升级只创建一份升级前快照。已是 v9 的工作库不会因 1.7.2 再生成迁移快照。
+
+### 早期迁移核对
+
+以下数字来自 2026-12-26 的实机记录，实际数量以本机当前数据为准。
 
 原库、迁移前快照和工作库均通过 SQLite 完整性与外键检查。三者的旧行情均为 22,719 条，来源均为 74,028 条。旧投递记录原有 106 条，首次实机测试通知被拒后工作库为 107 条，授权后的第二次测试提交成功后为 108 条。另将迁移前快照和当前工作库分别恢复到临时目录，逐份复查旧行情、来源及完整性，再核对新库日线、规则和通知回执，均通过。演练副本已清理。旧混合行情仅供查阅。新国内分时使用独立的 `domestic_price_history`，本次周末初验新增为 0。
 
 ### 官方日线覆盖
 
-[上金所近期行情](https://www.sge.com.cn/sjzx/quotation_daily_new)按月抓取，[旧版公告](https://www.sge.com.cn/sjzx/mrhqsj)按日核对。每个交易日保留一个有效版本并存档修订。每天北京时间 17:15 计划复查近期日线。下表为本次读取工作库的结果，缺口检查仅覆盖各行首末日之间。
+[上金所近期行情](https://www.sge.com.cn/sjzx/quotation_daily_new)按月抓取，[旧版公告](https://www.sge.com.cn/sjzx/mrhqsj)按日核对。每个交易日保留一个有效版本并存档修订。每天北京时间 17:15 计划复查当天及此前 7 天的日线。更长的历史区间可按[运维命令](development.md#本机运维命令)补录。下表为 2026-12-26 读取当时工作库的结果，缺口检查仅覆盖各行首末日之间。
 
 | 年度 | 首日至末日 | 有效日线 | 区间内已核休市工作日 | 区间内交易日缺口 |
 | --- | --- | ---: | ---: | --- |
@@ -88,8 +121,10 @@
 
 ### 恢复演练
 
-1. 从菜单退出，确认后台已停止。先将当前库另存到一个全新路径，保留迁移后新增的规则、报价、投递记录与个人流水。禁止直接覆盖仍在使用的数据库。
-2. 用以下示例在新目录恢复一份备份。命令在仓库根目录、项目 Python 环境内运行。示例选择最近的 v5 升级前备份，演练当前版本的恢复可改用最近的工作库备份。
+从菜单栏退出并确认后台停止。下面的脚本在仓库根目录、[项目 Python 环境](development.md#准备环境)内执行，只在新目录创建和检查副本，不会替换工作库。适用于有版本记录的工作库。首次迁移前的旧行情库另按下文处理。
+
+1. 脚本先保存当前库的一致性快照，再查找最近的日常备份。如果目标是回到特定导入或升级之前，把 `pattern` 改成核对过的完整文件名。仅需升级前留档时，保留 `before-restore.db` 即可。
+2. 核对打印出的备份路径、版本与有效流水数，再按备份日期复查持仓、费用、计划支出、申购预留和回补。仅有数据库完整性检查无法确认近期流水是否齐全。
 
 ```bash
 python - <<'PY'
@@ -98,18 +133,29 @@ from tempfile import mkdtemp
 from app.local_store import connect, snapshot, verify
 
 home = Path.home() / "Library/Application Support/GoldPrice"
+pattern = "gold_price_*.db"
 folder = Path(mkdtemp(dir=home, prefix="restore-"))
 snapshot(home / "monitor.db", folder / "before-restore.db")
-source = max((home / "backups").glob("before-notifications-*.db"), key=lambda p: p.stat().st_mtime)
+print("已另存当前工作库", folder / "before-restore.db")
+candidates = list((home / "backups").glob(pattern))
+if not candidates:
+    raise SystemExit("没有匹配的备份，当前库已另存，未执行恢复。")
+source = max(candidates, key=lambda path: path.stat().st_mtime)
+print("选中的备份", source)
 snapshot(source, folder / "copy.db")
-with connect(folder / "copy.db") as db:
-    verify(db)
-    print(folder, db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0],
-          db.execute("SELECT count(*) FROM ledger_entries WHERE state='active'").fetchone()[0])
+for name in ("before-restore.db", "copy.db"):
+    with connect(folder / name) as db:
+        verify(db)
+        version = db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
+        print(name, "工作库版本", version)
+        if version and version >= 2:
+            count = db.execute("SELECT count(*) FROM ledger_entries WHERE state='active'").fetchone()[0]
+            print("有效流水数", count)
 PY
 ```
 
-3. 对照原库与另存的工作库核对记录数、时间范围和新增数据。带版本记录的快照请用匹配版本读取。仅对 v1 之前的原始行情库指定 `GOLDPRICE_LEGACY` 为副本、`GOLDPRICE_HOME` 为一个新的空目录，运行 `python scripts/prepare_local.py` 演练迁移。已有工作库时该脚本拒绝覆盖。确认增量已保全后，才在停机状态切换验证好的工作库，并保留原件。
+3. 确认新增数据已另存、恢复副本与目标应用版本匹配后，才在停机状态切换工作库。保留原件和恢复前副本。若当前库损坏或检查失败，停止切换，保留原目录和现有备份。
+4. 仅对尚无 `schema_migrations` 的原始行情库，在隔离环境中设置 `GOLDPRICE_LEGACY` 指向原库副本、`GOLDPRICE_HOME` 指向新的空目录，并将 `DATABASE_PATH` 指向该目录下尚不存在的 `monitor.db`。运行 `python scripts/prepare_local.py` 演练首次迁移。已有工作库时该脚本拒绝覆盖。
 
 ## 第一轮验收记录
 
@@ -117,7 +163,7 @@ PY
 
 | 场景 | 结果 | 证据或待补项 |
 | --- | --- | --- |
-| ① 跨年补录、重跑、恢复 | 通过 | 上表为实库核对。隔离测试模拟切换前中断，重做迁移、恢复快照并查询。检查同日修订留痕、历史补录不产生实时事件 |
+| ① 跨年补录、重跑、恢复 | 通过 | [日线覆盖表](#官方日线覆盖)为当时的实库核对。隔离测试模拟切换前中断，重做迁移、恢复快照并查询。检查同日修订留痕、历史补录不产生实时事件 |
 | ② 国内暂停、外盘越线、汇率中断 | 回放通过 | 国内保留 702，美元与折算同轮合并，断汇率后价差停算。回放中的国内报价恢复至 699 时才触发国内线 |
 | ③ 现货失效、期货换月 | 回放通过 | 折算失效，新合约独立，旧月迟到不覆盖，不因换月跳价报警 |
 | ④ 多周期回落再越线 | 回放通过 | 首次两周期合并，重启后只有再次越线的短周期触发。已采到的短暂到价可查 |
@@ -156,30 +202,4 @@ python scripts/night_report.py 2026-12-28
 
 ## 开发与复测
 
-日常使用已安装的应用，不需要项目虚拟环境。以下命令在仓库根目录执行。构建需要本机 Swift 工具链。构建产物为 `tmp/mac/AurumDesk.app`，使用本地临时签名，未公证。只在当前 Mac 上做过启动验证。不要同时从不同位置注册应用副本。
-
-```bash
-python3.12 -m venv .venv-monitor
-source .venv-monitor/bin/activate
-python -m pip install -r requirements.txt -r requirements-dev.txt pyinstaller==6.22.3 playwright
-python -m pytest -q
-python scripts/check_personal.py
-mkdir -p tmp
-xcrun swiftc -parse-as-library macos/AurumDesk/MonitoringPolicy.swift macos/Tests/MonitoringPolicyTests.swift -o tmp/check-mac
-tmp/check-mac
-PYTHON_BIN="$VIRTUAL_ENV/bin/python" bash scripts/smoke_test.sh
-PYTHON_BIN="$VIRTUAL_ENV/bin/python" bash scripts/build_mac.sh
-codesign --verify --deep --strict tmp/mac/AurumDesk.app
-python scripts/check_dashboard.py tmp/mac/AurumDesk.app/Contents/Resources/service/AurumDeskService
-```
-
-浏览器回归使用本机 Chrome 和临时库。添加 `--live` 到冒烟命令才会查询公网行情。测试与日常运维请分开进行。
-
-| 本机运维命令 | 影响 |
-| --- | --- |
-| `python scripts/check_local.py` | 查看实际运行的本机服务、通知权限、登录项、行情状态和最近的测试结果 |
-| `python scripts/recovery_report.py` | 只读核对本机切换、恢复采样和旧价触发 |
-| `python scripts/check_local.py --open` | 通过一次性授权打开看板 |
-| `python scripts/check_local.py --test` | 向正在运行的服务请求一次真实的本机测试通知，几秒后再查状态 |
-| `python scripts/prepare_local.py` | 仅用于首次创建工作库。可加 `--history 路径` 导入已核验的日线库 |
-| `python scripts/sync_history.py 2024-01-01 2024-01-31` | 联网增量补录指定区间。加 `--refresh` 重新检查已完成区间，修订留痕 |
+[开发指南](development.md)集中维护[隔离预览](development.md#隔离预览)、[离线测试](development.md#离线测试)、[构建 Mac 应用](development.md#构建-mac-应用)和[本机运维命令](development.md#本机运维命令)。菜单栏与服务的历史资源测量见[常驻资源实测](runtime.md)。
