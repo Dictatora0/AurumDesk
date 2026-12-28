@@ -20,6 +20,126 @@ command = (
     if len(sys.argv) < 2
     else [str(Path(sys.argv[1]).resolve())]
 )
+
+
+def check_ledger_pricing(page):
+    """Run before any purchases, then void the sample opening for the remaining checks."""
+    modal = page.locator("#trade-modal")
+    trade = page.locator("#trade")
+    mode = trade.locator("#pricing")
+    summary = trade.locator("#trade-sum")
+
+    def field(name):
+        return trade.locator(f"[name={name}]")
+
+    def close():
+        trade.get_by_role("button", name="取消").click()
+        modal.wait_for(state="hidden")
+
+    def save():
+        trade.locator("button[type=submit]").click()
+        modal.wait_for(state="hidden", timeout=4500)
+
+    page.locator("#create").click()
+    field("form").select_option("bank")
+    assert field("side").input_value() == "opening"
+    assert "均克价" in trade.locator("#price-label").inner_text()
+    assert field("amount").is_disabled() and field("fee").is_disabled()
+    trade.locator("#new-buy").click()
+    assert field("side").input_value() == "buy"
+    field("quantity").fill("1")
+    field("unit_price").fill("610.005")
+    field("fee").fill("1")
+    assert "¥611.01" in summary.inner_text()
+    mode.select_option("net")
+    assert field("amount").input_value() == "611.01"
+    assert "¥611.01" in summary.inner_text() and field("unit_price").is_disabled()
+    mode.select_option("gross")
+    assert field("amount").input_value() == "610.01"
+    field("side").select_option("opening")
+    field("form").select_option("online")
+    assert mode.input_value() == "unit"
+    field("quantity").fill("5")
+    assert "成本未知" in summary.inner_text()
+    field("unit_price").fill("0")
+    assert "¥0.00" in summary.inner_text()
+    for kind in ["fund", "etf"]:
+        field("kind").select_option(kind)
+        assert (
+            mode.input_value() == "unit"
+            and "每份" in trade.locator("#price-label").inner_text()
+        )
+        assert (
+            field("unit_price").input_value() == ""
+            and field("quantity").input_value() == ""
+        )
+        field("quantity").fill("100")
+        field("unit_price").fill("7.12345")
+        assert "¥712.35" in summary.inner_text()
+    field("kind").select_option("jewelry")
+    assert (
+        field("quantity").input_value() == "1"
+        and field("quantity").get_attribute("readonly") is not None
+    )
+    assert field("unit_price").is_disabled() and field("amount").is_visible()
+    field("kind").select_option("gold")
+    field("form").select_option("bar")
+    assert mode.input_value() == "gross" and field("pieces").is_visible()
+    assert field("quantity").input_value() == ""
+    close()
+
+    page.locator("#start-opening").click()
+    field("form").select_option("bank")
+    field("channel").fill("示例银行")
+    field("at").fill("2026-02-20T14:00:00")
+    field("quantity").fill("2.5")
+    field("unit_price").fill("680.122")
+    assert "¥1,700.31" in summary.inner_text()
+    mode.select_option("gross")
+    assert field("amount").input_value() == "1700.31"
+    mode.select_option("unit")
+    assert field("unit_price").input_value() == "680.122"
+    page.screenshot(path=str(work / "opening-bank.png"))
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert modal.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    page.screenshot(path=str(work / "opening-bank-narrow.png"))
+    save()
+    holdings = page.locator("#holdings")
+    holdings.get_by_text("¥1,700.31", exact=True).first.wait_for()
+    rows = page.locator("#rows")
+    rows.get_by_text("详情", exact=True).first.click()
+    assert "680.122 元/克" in page.locator("#details").inner_text()
+    page.keyboard.press("Escape")
+    rows.get_by_text("更正", exact=True).first.click()
+    assert (
+        mode.input_value() == "unit" and field("unit_price").input_value() == "680.122"
+    )
+    field("quantity").fill("5")
+    assert "¥3,400.61" in summary.inner_text()
+    save()
+    holdings.get_by_text("¥3,400.61", exact=True).first.wait_for()
+    holdings.get_by_text("卖出", exact=True).first.click()
+    assert (
+        field("form").input_value() == "bank"
+        and field("channel").input_value() == "示例银行"
+    )
+    field("unit_price").fill("700")
+    field("fee").fill("3")
+    assert "¥3,497.00" in summary.inner_text()
+    close()
+    page.locator("#create").click()
+    field("form").select_option("bank")
+    assert field("side").input_value() == "buy" and mode.input_value() == "unit"
+    close()
+    page.once("dialog", lambda d: d.accept())
+    rows.get_by_text("撤销", exact=True).first.click()
+    page.locator("#start-opening").wait_for()
+    page.set_viewport_size({"width": 1320, "height": 940})
+    print(
+        "opening, pricing modes, fee rounding, corrections and product defaults passed"
+    )
+
+
 with (
     tempfile.TemporaryDirectory() as folder,
     socket.socket() as occupied,
@@ -272,6 +392,7 @@ with (
             assert page.locator("header .brand").inner_text().strip() == "AurumDesk"
             page.locator("#start-opening").wait_for()
             page.screenshot(path=str(work / "ledger-empty.png"))
+            check_ledger_pricing(page)
             page.locator("#create").click()
             page.locator("#trade [name=at]").fill("2026-03-01T14:15:00")
             page.locator("#trade [name=quantity]").fill("10")

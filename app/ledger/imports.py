@@ -48,14 +48,15 @@ COLUMNS = dict(
     note="备注",
     currency="币种",
 )
+ACCOUNT_GOLD = {"银行积存金": "bank", "积存金": "bank", "互联网黄金": "online"}
+OPENING_PRICES = {"均克价": "克", "持仓均克价": "克", "每份成本": "份"}
 TYPES = {
     **{v: k for k, v in KINDS.items()},
     "ETF": "etf",
     "黄金ETF": "etf",
     "黄金联接基金": "fund",
-    "积存金": "gold",
+    **dict.fromkeys(ACCOUNT_GOLD, "gold"),
     "金条": "gold",
-    "互联网黄金": "gold",
     "黄金首饰": "jewelry",
 }
 ACTIONS = {v: k for k, v in SIDES.items()}
@@ -167,6 +168,9 @@ def parse(headers, rows, mapping):
         k: mapping.get(k, next((v for v in (name, k) if v in headers), ""))
         for k, name in COLUMNS.items()
     }
+    prices = [h for h in headers if h in OPENING_PRICES]
+    if not mapped["unit_price"] and "unit_price" not in mapping and len(prices) == 1:
+        mapped["unit_price"] = prices[0]
     used = [v for v in mapped.values() if v]
     check(
         len(set(used)) == len(used) and set(used) <= set(headers), "列映射重复或不存在"
@@ -178,6 +182,8 @@ def parse(headers, rows, mapping):
             check(len(values) <= len(headers), "数据列数超过表头")
             record = dict(zip(headers, values))
             r = {k: record.get(v, "") for k, v in mapped.items() if v}
+            if r.get("kind") in ACCOUNT_GOLD:
+                r["form"] = ACCOUNT_GOLD[r["kind"]]
             for k, lookup in (("kind", TYPES), ("side", ACTIONS), ("basis", BASES)):
                 r[k] = lookup.get(r.get(k), r.get(k, ""))
             currency = r.pop("currency", "").upper()
@@ -186,6 +192,23 @@ def parse(headers, rows, mapping):
                 "币种须为人民币，请核对实际人民币金额",
             )
             check(r.get("unit"), "请指定数量单位")
+            price_column = mapped["unit_price"]
+            if r["side"] == "opening":
+                # A blank template price must not silently discard an extra cost column.
+                extra = [h for h in prices if h not in used and record.get(h)]
+                if extra:
+                    check(
+                        len(extra) == 1 and not r.get("unit_price"),
+                        "期初有多列单价，请仅保留一列",
+                    )
+                    price_column = extra[0]
+                    r["unit_price"] = record[price_column]
+            if r.get("unit_price") and price_column in OPENING_PRICES:
+                unit = OPENING_PRICES[price_column]
+                check(
+                    r["side"] == "opening" and r["unit"] == unit,
+                    f"该成本列仅用于按{unit}登记期初，买卖请使用成交单价或金额",
+                )
             if r["side"] != "opening":
                 check(r.get("fee"), "手续费不明，免手续费请填 0")
                 check(r.get("channel"), "请填写交易渠道")
@@ -211,7 +234,12 @@ def reconcile(existing, items, replace):
         ext = (e["channel"], e["external_id"])
         match = by_id.get(ext) if ext[1] else None
         if match:
-            if any(e[k] != match.get(k) for k in e):
+            # Legacy rows kept only the rounded amount and generic gold kind.
+            if any(
+                value != match.get(k)
+                for k, value in e.items()
+                if k not in ("unit_price", "form") or k in match
+            ):
                 errors.append(f"第 {line} 行 · 同渠道成交编号对应的内容不同")
             else:
                 skipped.append(line)

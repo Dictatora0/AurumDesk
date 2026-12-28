@@ -203,3 +203,16 @@ dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}
  .fund-price small{display:block}
  #funds .fund-ops{gap:5px}
 }
+
+#trade .fields{gap:12px 16px}
+#trade .fields label{min-width:0}
+#first-gold{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;background:var(--wash);color:var(--deep);border-radius:8px;padding:8px 12px;font-size:13px}
+#first-gold button{padding:2px 0}
+#trade-sum,#trade-tip{margin:0;overflow-wrap:anywhere}
+#trade-sum{font-size:15px;font-weight:600}
+#trade input[readonly]{background:var(--wash);color:var(--dim)}
+@media(max-width:520px){
+  #trade .fields{gap:10px}
+  #trade input,#trade select{padding:8px 6px}
+  #trade .fields label{font-size:12px}
+}

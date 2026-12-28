@@ -2,13 +2,13 @@
 
 在 Mac 菜单栏查看国内、国际金价，收到提醒后核对渠道报价和预算，把实际成交记入本机账本，再按周复盘。应用不会向银行或券商提交委托。
 
-**Mac 版 1.7.2 · 构建 11 · SQLite 工作库 v9**　[使用指南](docs/personal.md) · [命令手册](docs/commands.md) · [文档目录](docs/README.md) · [开发与测试](docs/development.md) · [版本验收](docs/acceptance-1.7.md)
+**Mac 版 1.7.3 · 构建 12 · SQLite 工作库 v9**　[使用指南](docs/personal.md) · [命令手册](docs/commands.md) · [文档目录](docs/README.md) · [开发与测试](docs/development.md) · [版本验收](docs/acceptance-1.7.md)
 
 ## 开始使用
 
 1. [首次安装](docs/mac-monitor.md#首次安装)时，将解压后的 `AurumDesk.app` 放入 `~/Applications/` 并打开。已有 GoldPrice 的用户请先阅读[升级与备份](docs/mac-monitor.md#从-goldprice-升级)。从源码开始可直接看[本机构建](docs/development.md#构建-mac-应用)。
 2. 点菜单栏金价，选择**「今日」**。若浏览器提示会话过期，请从菜单栏重新打开。
-3. 需要记账时，只有当前持仓可以[登记期初](docs/ledger.md#第一次建立账本)，有完整明细可以[导入交易](docs/ledger.md#导入-csv-和-excel)。同一份持仓只录一次。只看行情可以跳过这一步。
+3. 需要记账时，已有银行积存金可用[克数和均克价登记期初](docs/ledger.md#银行积存金示例)，有完整明细可以[导入交易](docs/ledger.md#导入-csv-和-excel)。同一份持仓只录一次。只看行情可以跳过这一步。
 4. 在「打开行情看板 → 提醒设置」添加规则，通过菜单栏「测试本机通知」核对横幅。关闭网页后，菜单栏应用仍可采集行情。
 
 **日常启停**　有项目源码时，可在访达双击[启动金衡.command](启动金衡.command)或[停止金衡.command](停止金衡.command)。这两个入口控制[已安装的菜单栏应用](docs/mac-monitor.md#启动和停止)，退出后将停止监控。

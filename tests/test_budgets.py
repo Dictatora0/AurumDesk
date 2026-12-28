@@ -60,6 +60,25 @@ def trade(side="buy", amount="500", at="2026-02-01", quantity="2", **kw):
     return dict(kind="gold", side=side, at=at, quantity=quantity, amount=amount, **kw)
 
 
+def test_opening_at_average_cost_does_not_spend_the_active_budget(c):
+    setup(c)
+    post(
+        c, T, entry=trade("opening", None, "2026-01-05", form="bank", unit_price="620")
+    )
+    assert read(c)["balance"] == "1000.00"
+    post(
+        c,
+        T,
+        entry=trade(
+            amount=None, quantity="0.5", unit_price="640.01", fee="2", form="bank"
+        ),
+        batch_id=1,
+    )
+    current = read(c)
+    assert current["balance"] == "677.99"
+    assert current["batches"][0]["available"] == "277.99"
+
+
 def test_plan_and_global_scope(c):
     setup(c)
     post(c, T, entry=trade("opening", "200", "2025-12-01"))

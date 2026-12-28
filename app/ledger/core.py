@@ -102,25 +102,32 @@ def normalize(raw):
     at = when(raw.get("at"))
     check(text(raw.get("unit")) in ("", UNITS[kind]), "单位与资产不符")
     q = number(raw.get("quantity"), "数量")
+    if kind == "etf":
+        check(q == q.to_integral_value(), "场内 ETF 请按整份登记，联接基金可填小数份额")
     fee = number(raw.get("fee") if text(raw.get("fee")) else "0", "手续费", 2, True)
     basis = text(raw.get("basis")) or "gross"
     check(basis in ("gross", "net"), "金额口径不明")
-    if side == "opening":
-        check(not fee, "期初填含费总成本，手续费填零")
+    opening = side == "opening"
+    if opening:
+        check(not fee, "期初成本已包含费用，手续费请填零或留空")
     amount = (
-        number(raw["amount"], "金额", 2, side == "opening")
-        if text(raw.get("amount"))
-        else None
+        number(raw["amount"], "金额", 2, opening) if text(raw.get("amount")) else None
     )
+    price = None
     if text(raw.get("unit_price")):
-        check(basis == "gross", "单价只适用于未含手续费的金额")
+        check(opening or basis == "gross", "成交单价只适用于未含手续费的金额")
+        price = number(
+            raw["unit_price"], "单位成本" if opening else "成交单价", zero=opening
+        )
         with localcontext() as ctx:
             ctx.prec = 54
-            calculated = D(money(q * number(raw["unit_price"], "单价")))
+            calculated = D(money(q * price))
+        check(not price or calculated, "按单价折算不足半分，请核对数量和单价")
+        check(calculated < D("1e12"), "折算金额超过 12 位整数，请核对数量和单价")
         check(amount is None or amount == calculated, "单价、数量和金额不一致")
         amount = calculated
     check(
-        side == "opening" or (amount is not None and amount > 0),
+        opening or (amount is not None and amount > 0),
         "交易必须有正数金额或单价",
     )
     if amount is not None:
@@ -143,6 +150,10 @@ def normalize(raw):
         key=kind,
         name=KINDS[kind],
     )
+    # Keep the input for corrections. Dividing the rounded amount by quantity
+    # cannot recover the price the user entered, especially for fractional grams.
+    if price is not None:
+        entry["unit_price"] = plain(price)
     if kind in ("etf", "fund"):
         code = text(raw.get("code"))
         share = text(raw.get("share")).upper()

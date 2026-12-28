@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/css/ledger.css">
 <script src="/static/js/funds.js" defer></script>
 <script src="/static/js/plans.js" defer></script>
+<script src="/static/js/ledger-pricing.js" defer></script>
 <script src="/static/js/ledger.js" defer></script>
 <link rel="stylesheet" href="/static/css/desk.css">
 </head>
@@ -65,7 +66,7 @@
     <div id="legacy" hidden><span id="legacy-text"></span> <button id="adopt">核对并带入期初</button></div>
     <div id="empty" hidden>
       <h3>从已有持仓开始</h3>
-      <p>只知道当前数量时，可以先登记期初。成本留空后，相关盈亏会标为未知。</p>
+      <p>已有银行积存金？用持仓克数和均克价登记期初。成本未知可以留空，有完整流水时可直接导入。</p>
       <div class="line"><button id="start-opening" class="primary">登记期初持仓</button><button id="first-import">导入历史交易</button></div>
     </div>
     <div id="holdings"></div>
@@ -179,30 +180,32 @@
 <dialog id="trade-modal"><form id="trade">
   <div class="line between"><h2 id="trade-title">记一笔</h2><button type="button" class="close" aria-label="关闭">×</button></div>
   <div class="fields">
-    <label>方向<select name="side"><option value="buy">买入</option><option value="sell">卖出</option><option value="opening">期初</option></select></label>
+    <label>方向<select name="side"><option value="buy">买入</option><option value="sell">卖出</option><option value="opening">期初持仓</option></select></label>
     <label>资产类别<select name="kind"><option value="gold">投资金</option><option value="jewelry">黄金首饰</option><option value="etf">黄金 ETF</option><option value="fund">联接基金</option></select></label>
+    <label data-for="gold">投资金品种<select name="form"><option value="">未分配</option><option value="bank">银行积存金</option><option value="online">互联网黄金</option><option value="bar">金条</option><option value="coin">金币</option></select></label>
+    <label><span id="channel-label">渠道</span><input name="channel" list="channels" maxlength="80" placeholder="如 银行 / 金店"></label>
+    <datalist id="channels"><option>银行积存金</option><option>互联网黄金</option><option>投资金条</option><option>金店</option><option>证券账户</option></datalist>
+    <div class="wide" id="first-gold" hidden>已有持仓按期初登记，不占用买入预算。<button type="button" class="link" id="new-buy">改记新买入</button></div>
     <label class="wide"><span id="time-label">成交时间 · 北京时间</span><input type="datetime-local" name="at" required step="1"></label>
     <label data-for="fund">基金代码<input name="code" inputmode="numeric" maxlength="6" placeholder="六位代码"></label>
     <label data-for="share">份额类别<input name="share" placeholder="如 A、C" maxlength="8"></label>
     <label data-for="item" class="wide">首饰编号或唯一名称<input name="item" maxlength="48" placeholder="如 手链 01"></label>
     <label data-for="physical">毛重（克）<input name="weight" inputmode="decimal"></label>
-    <label data-for="gold">投资金品种<select name="form"><option value="">未分配</option><option value="bank">银行积存金</option><option value="online">互联网黄金</option><option value="bar">金条</option><option value="coin">金币</option></select></label>
     <label data-for="bullion">实物件数<input name="pieces" inputmode="numeric" required></label>
     <label data-for="bullion">已含溢价（元）<input name="premium" inputmode="decimal"></label>
     <label data-for="purity">纯度（%）<input name="purity" inputmode="decimal" placeholder="如 99.9"></label>
-    <label><span id="qty-label">数量（克）</span><input name="quantity" inputmode="decimal" required></label>
     <label data-for="physical">已含工费（元）<input name="craft" inputmode="decimal" value="0"></label>
-    <label data-for="deal">金额口径<select name="basis"><option value="gross">未含手续费</option><option value="net">已含手续费</option></select></label>
-    <label><span id="amount-label">成交金额（元）</span><input name="amount" inputmode="decimal" placeholder="人民币总额"></label>
-    <label data-for="price"><span id="price-label">或填单价</span><input name="unit_price" inputmode="decimal"></label>
-    <label data-for="deal">手续费（元）<input name="fee" inputmode="decimal" value="0"></label>
-    <label>渠道<input name="channel" list="channels" maxlength="80" placeholder="如 银行 / 金店"></label>
-    <datalist id="channels"><option>银行积存金</option><option>互联网黄金</option><option>投资金条</option><option>金店</option><option>证券账户</option></datalist>
-    <label>成交编号（选填）<input name="external_id" maxlength="80"></label>
+    <label class="wide" id="pricing-label">录入方式<select id="pricing"></select></label>
+    <label><span id="qty-label">数量（克）</span><input name="quantity" inputmode="decimal" required></label>
+    <label data-for="price"><span id="price-label">持仓均克价（元/克）</span><input name="unit_price" inputmode="decimal"></label>
+    <label data-for="amount"><span id="amount-label">成交金额（元）</span><input name="amount" inputmode="decimal"></label>
+    <label data-for="deal"><span id="fee-label">另付手续费（元）</span><input name="fee" inputmode="decimal" value="0"></label>
+    <label data-for="reference">成交编号（选填）<input name="external_id" maxlength="80"></label>
+    <div class="wide" id="trade-sum" role="status" aria-live="polite"></div>
+    <p class="wide" id="trade-tip"></p>
     <label class="wide" data-for="batch">关联批次（可选）<select id="trade-plan" name="batch_id"></select></label>
     <label class="wide">备注（选填）<input name="note" maxlength="300"></label>
   </div>
-  <p id="trade-tip"></p><div id="trade-sum"></div>
   <p class="error" role="alert"></p><div class="footer"><button class="close" type="button">取消</button><button type="submit" class="primary">保存流水</button></div>
 </form></dialog>
 <dialog id="quote-modal"><form id="quote">
@@ -221,7 +224,7 @@
 </form></dialog>
 <dialog id="import-modal"><form id="import">
   <div class="line between"><h2>导入历史交易</h2><button class="close" type="button" aria-label="关闭">×</button></div>
-  <p>下载空白模板，保留表头。资产类别填投资金、首饰、黄金 ETF 或联接基金，方向填期初、买入或卖出。单位填克、件或份。按成交金额导入需注明未含手续费或已含费，免手续费填 0。仅支持人民币，基金代码请保留前导零。</p>
+  <p>下载模板并保留表头。银行积存金期初用「数量」填持仓克数，「单价」填含费均克价，「金额」可留空。基金期初按份填每份成本。买卖用成交单价或总额，按总额导入请注明未含手续费或已含费，免手续费填 0。仅支持人民币，基金代码请保留前导零。</p>
   <div class="line templates"><a href="/api/v2/imports/template.xlsx" download>下载 Excel 模板 ↓</a><a href="/api/v2/imports/template.csv" download>下载 CSV 模板 ↓</a></div>
   <input id="file" type="file" accept=".xlsx,.csv" required aria-label="选择文件">
   <label class="choice"><input type="checkbox" id="replace">按各资产期初截止时间核对，匹配后用完整历史替换期初</label>

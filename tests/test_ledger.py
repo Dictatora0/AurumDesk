@@ -330,6 +330,7 @@ def test_legacy_requires_explicit_handover_and_compatible_timestamps(c):
     )
     state = get(c)
     assert state["legacy"]["quantity"] == "10" and not state["assets"]
+    assert state["legacy"]["unit_price"] == "600"
     post(c, BUY, 409)
     post(
         c,
@@ -555,3 +556,124 @@ def test_migration_backup_disk_error_preserves_source(tmp_path, monkeypatch):
             db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 5
         )
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("asset", "quantity", "unit_price", "total"),
+    [
+        (dict(kind="gold", form="bank"), "2.5", "680.122", "1700.31"),
+        (dict(kind="gold", form="online"), "0.001", "635", "0.64"),
+        (dict(kind="etf", code="518880"), "100", "7.12345", "712.35"),
+        (dict(kind="fund", code="000216", share="A"), "123.456", "1.25", "154.32"),
+    ],
+)
+def test_opening_price_rounds_once_and_survives_correction(
+    c, asset, quantity, unit_price, total
+):
+    row = dict(
+        **asset, side="opening", at=DATE + "1", quantity=quantity, unit_price=unit_price
+    )
+    result = post(c, row)
+    state = get(c)
+    assert state["assets"][0]["cost"] == total
+    entry = state["transactions"][0]
+    assert (entry["amount"], entry["unit_price"], entry["fee"]) == (
+        total,
+        unit_price,
+        "0.00",
+    )
+    changed = c.put(
+        TRADE + "/" + str(result["id"]),
+        json={"entry": dict(row, quantity="2"), "version": state["version"]},
+    )
+    assert changed.status_code == 200
+    updated = get(c)
+    assert updated["transactions"][0]["unit_price"] == unit_price
+    assert updated["audit"][0]["amount"] == total
+    assert updated["audit"][0]["unit_price"] == unit_price
+
+
+@pytest.mark.parametrize(("price", "expected"), [("", None), ("0", "0.00")])
+def test_empty_opening_cost_is_distinct_from_zero(c, price, expected):
+    post(
+        c,
+        dict(
+            kind="gold",
+            form="bank",
+            side="opening",
+            at=DATE + "1",
+            quantity="10",
+            unit_price=price,
+        ),
+    )
+    state = get(c)
+    assert state["assets"][0]["cost"] == expected
+    assert state["transactions"][0].get("unit_price") == (price or None)
+    assert state["totals"]["unknown_cost"] == int(price == "")
+
+
+def test_price_validation_and_fees_in_both_directions(c):
+    row = dict(
+        kind="gold",
+        form="bank",
+        side="opening",
+        at=DATE + "1",
+        quantity="10",
+        unit_price="600",
+    )
+    for bad in [
+        dict(fee="1"),
+        dict(unit_price="-1"),
+        dict(amount="6010"),
+        dict(unit_price="0.00001"),
+        dict(unit_price="700.123456789"),
+    ]:
+        post(c, dict(row, **bad), 422)
+    assert get(c)["version"] == 0
+    post(c, dict(row, amount="6000", basis="net"))
+    buy = dict(
+        row, side="buy", at=DATE + "2", quantity="1", unit_price="610.005", fee="1"
+    )
+    post(c, dict(buy, basis="net"), 422)
+    post(c, buy)
+    post(c, dict(buy, side="sell", at=DATE + "3", unit_price="650.005"))
+    state = get(c)
+    assert [r["cash"] for r in state["transactions"]] == ["649.01", "611.01", "6000.00"]
+    assert state["assets"][0]["cost"] == "6010.01"
+
+
+def test_bank_opening_csv_uses_average_column_and_preserves_product(c):
+    raw = "类别,方向,成交时间,数量,单位,均克价,渠道,成交编号\n银行积存金,期初,2026-03-01,2.5,克,680.122,银行,001\n"
+    plan = preview(c, raw)
+    assert not plan["errors"]
+    entry = plan["rows"][0]["entry"]
+    assert entry["unit_price"] == "680.122" and entry["amount"] == "1700.31"
+    assert entry["form"] == "bank"
+    template = raw.replace("均克价", "单价,均克价").replace("克,680.122", "克,,680.122")
+    assert preview(c, template)["rows"][0]["entry"] == entry
+    assert preview(c, template.replace("克,,", "克,600,"))["errors"]
+    confirm(c, plan)
+    assert get(c)["transactions"][0]["unit_price"] == "680.122"
+    other = preview(c, raw.replace("均克价", "单价"))
+    assert other["skipped"] == [2] and not other["errors"]
+    assert preview(c, raw.replace("期初", "买入"))["errors"]
+    assert preview(c, raw.replace("均克价", "每份成本"))["errors"]
+
+
+def test_import_reconciles_old_rows_without_stored_price(c):
+    post(c, dict(BUY, external_id="01"))
+    plan = preview(c, CSV)
+    assert plan["skipped"] == [2] and not plan["errors"]
+    bad = preview(c, CSV.replace(",600,", ",601,"))
+    assert bad["errors"] and "成交编号" in bad["errors"][0]
+
+
+def test_etf_and_linked_fund_quantity_rules_apply_to_openings_and_trades(c):
+    row = dict(
+        kind="etf", code="518880", at=DATE + "1", quantity="1.25", unit_price="7"
+    )
+    for side in ("opening", "buy", "sell"):
+        assert "整份" in post(c, dict(row, side=side), 422)["detail"]
+    post(c, dict(row, side="opening", quantity="10.0"))
+    post(c, dict(row, side="opening", kind="fund", code="000216", share="A"))
+    assert {a["quantity"] for a in get(c)["assets"]} == {"10", "1.25"}

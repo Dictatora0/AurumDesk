@@ -6,7 +6,7 @@
 
 ## 首次安装
 
-1. 1.7.2 的构建号为 11，应用清单声明最低系统为 macOS 13.0。当前构建适用于 Apple Silicon，采用本机临时签名，未经 Apple 公证。核对[归档与校验值](acceptance-1.7.md#归档校验)。
+1. 1.7.3 的构建号为 12，应用清单声明最低系统为 macOS 13.0。当前构建适用于 Apple Silicon，采用本机临时签名，未经 Apple 公证。核对[归档与校验值](acceptance-1.7.md#173-归档校验)。
 2. 首次安装时将解压后的 `AurumDesk.app` 放入 `~/Applications/` 后打开。应用常驻菜单栏，点金价选择「今日」。已有旧版用户先看下节。
 3. 确认应用打开的是预期工作库。空账本可以只看行情，之后再[登记期初或导入明细](ledger.md#第一次建立账本)。权限与测试提醒见[从菜单栏开始](#从菜单栏开始)。
 
@@ -100,7 +100,7 @@
 | `backups/before-v1-*.db` | 从旧行情库首次迁移前的快照。原库保留 |
 | `backups/before-<步骤>-*.db` | 工作库升级前的快照，按第一项待执行的迁移命名 |
 
-工作库从 v1 到 v9 依次增加 `ledger`、`plans`、`funds`、`review`、`notifications`、`channels`、`budgets` 和 `decisions`。例如 v5 直接升到 v9 时，升级前快照名为 `before-notifications-*.db`。一次跨多个版本的升级只创建一份升级前快照。已是 v9 的工作库不会因 1.7.2 再生成迁移快照。
+工作库从 v1 到 v9 依次增加 `ledger`、`plans`、`funds`、`review`、`notifications`、`channels`、`budgets` 和 `decisions`。例如 v5 直接升到 v9 时，升级前快照名为 `before-notifications-*.db`。一次跨多个版本的升级只创建一份升级前快照。已是 v9 的工作库不会因 1.7.3 再生成迁移快照。
 
 ### 早期迁移核对
 

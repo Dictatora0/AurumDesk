@@ -48,10 +48,16 @@ def previous_position(db):
     if not row or row["quantity_gram"] <= 0:
         return None
     q = D(str(row["quantity_gram"]))
-    avg = row["avg_cost_price"]
+    avg = D(str(row["avg_cost_price"])) if row["avg_cost_price"] is not None else None
+    # Older summaries stored floats. Prefer their original price only when
+    # representable by the new form, otherwise keep the cent-rounded total.
+    price = plain(avg)
+    if price and (len(price.partition(".")[2]) > 8 or avg >= D("1e12")):
+        price = None
     return dict(
         quantity=plain(q),
-        amount=money(q * D(str(avg))) if avg is not None else None,
+        amount=money(q * avg) if avg is not None else None,
+        unit_price=price,
         at=str(row["updated_at"])[:19],
         target=row["target_quantity_gram"],
     )
