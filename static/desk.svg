@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="gold" viewBox="0 0 36 30" stroke="none">
+    <path fill="#f8d990" d="M12 2h12l3 11H9zM4 16h11l2 11H1zm17 0h11l3 11H19z"/>
+    <path fill="#d6a746" d="M24 2l3 11H9l2-4h11zm-9 14 2 11H1l2-4h10zm17 0 3 11H19l2-4h10z"/>
+  </symbol>
+  <symbol id="today" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+    <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+  </symbol>
+  <symbol id="monitor" viewBox="0 0 24 24"><path d="M2 13h5l4-10 4 18 3-8h4"/></symbol>
+  <symbol id="ledger" viewBox="0 0 24 24">
+    <rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18m4-13h4m-4 4h3"/>
+  </symbol>
+  <symbol id="review" viewBox="0 0 24 24"><path d="M3 3v17h18M8 15v-4m5 4V5m5 10V8"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8.3 8.3 0 1 0-.9 6M20 4v6h-6"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M4 17q2-2 2-8a6 6 0 0 1 12 0q0 6 2 8zM10 20q2 2 4 0"/></symbol>
+  <symbol id="log" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8.5 12l2.5 2.5 5-5"/></symbol>
+</svg>

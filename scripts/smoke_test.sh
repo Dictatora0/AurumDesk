@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="aurumdesk-smoke-") as root:
         now=int(datetime.fromisoformat("2026-06-18T14:00:00+08:00").timestamp())
         ingest([Tick(DOM,700,now,"smoke")],now=now)
     client=TestClient(app,base_url="http://127.0.0.1",headers={"Authorization":"Bearer "+TOKEN})
-    for path in ["/","/monitor","/today","/ledger","/review","/api/v2/today","/api/v2/budgets",
+    for path in ["/","/monitor","/today","/ledger","/review","/api/v2/today","/api/v2/today/calendar","/api/v2/today/banks","/api/v2/budgets",
                  "/api/v2/decisions/goals","/api/v2/decisions/history","/api/health","/api/v2/markets","/api/v2/monitor","/api/v2/bars",
                  "/api/price/current","/api/price/sources/latest","/api/analysis/indicators"]:
         response=client.get(path)

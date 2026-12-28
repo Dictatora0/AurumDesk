@@ -170,7 +170,7 @@ function forecast(){
       m.span?.join(" 至 ")||"—",m.samples??"—",m.valid,m.pending,m.missing,num(m.brier,4),m.reason||"—"]),"暂无可核验的样本。");
   write("toggle-capture",data.enabled?"暂停自动留存":"恢复自动留存");
   write("capture-note",(data.enabled?"自动留存已开启":"已暂停新预测，原有记录保留")+" · 每个官方收盘日最多一条。目标日为起点后 7 个自然日，休市不顺延。");
-  write("model-version","模型 "+f.model+" · 上金所 Au99.99 · 单位为元/克。与详细分析中的趋势情景单独计算。");
+  write("model-version","模型 "+f.model+" · 上金所 Au99.99 · 单位为元/克。");
   for(const kind of ["live","replay"]){
     const m=f[kind],live=kind==="live";
     stats($(kind+"-stats"),[["有效 / 总数",m.valid+" / "+m.total],["缺失率",pct(m.missing_rate)],["区间覆盖率",pct(m.coverage)],["待评估",m.pending],["平均绝对误差",num(m.mae,4)],["不变基线误差",num(m.baseline_mae,4)],["目标日缺价",m.missing],["目标日休市",m.closed]]);
@@ -276,5 +276,43 @@ $("compare-form").onsubmit=e=>{
     }
     root.replaceChildren(tag("p","有效 "+valid+"　待到期 "+pending+"　无法验证 "+(rows.length-pending-valid)+"。金额为相对持有的市值差，已扣交易成本。"));
     table(root,["判断","覆盖","个人方案","维持持仓","原计划","费用","成交额","最大回撤"],rows,"暂无可比较方案");
+  });
+};
+
+$("track-form").oninput=()=>$("track-results").replaceChildren();
+$("track-form").onsubmit=e=>{
+  e.preventDefault();
+  const f=e.currentTarget.elements,root=$("track-results");
+  act(async()=>{
+    root.replaceChildren();
+    const result=await request("/decisions/performance",{
+      days:+f.days.value,horizon:+f.horizon.value,slippage:+f.slippage.value
+    });
+    if(!result.total){
+      root.append(tag("p","所选时段还没有留存的判断。在今日页保存一次方案后，可在这里追踪表现。","empty-state"));
+      return;
+    }
+    root.append(tag("p",(result.truncated?"仅列最近 ":"共 ")+result.total+" 次判断。模拟待到期 "+result.pending+
+      " 次，无法验证 "+result.missing+" 次。以下三组分别统计可比样本。"));
+    const panel=tag("div",null,"track-metrics");
+    for(const [title,r] of [["模拟方案与持有",result.vs_hold],["模拟方案与原计划",result.vs_plan],["关联成交与持有",result.actual]]){
+      const card=tag("div");
+      card.append(tag("b",title),tag("strong",r.count?money(r.median):"暂无样本"),tag("small","差额中位数 · "+r.count+" 笔"));
+      if(r.count){
+        const bar=tag("div",null,"track-bar");
+        for(const key of ["better","equal","worse"]){
+          const segment=tag("span",null,key);segment.style.width=100*r[key]/r.count+"%";bar.append(segment);
+        }
+        card.append(bar,tag("small","较高 "+r.better+"　持平 "+r.equal+"　较低 "+r.worse));
+      }
+      panel.append(card);
+    }
+    root.append(panel,tag("p","成交按观察期内已关联且仍有效的流水扣费计算，按评估日同渠道卖价估值。滑点只影响模拟。判断可能重叠，不能相加为账户收益。"));
+    const detail=tag("details");detail.append(tag("summary","核对每笔判断和缺失原因"));
+    table(detail,["判断","留存时间","渠道","模拟 − 持有","模拟 − 原计划","成交 − 持有","说明"],
+      result.rows.map(r=>["#"+r.id+" "+(r.side==="buy"?"买入":"卖出"),clock(r.visible_at),r.channel||"—",
+        money(r.vs_hold),money(r.vs_plan),money(r.actual),
+        [r.reason||(r.vs_plan==null?"缺可比原计划":""),r.actual_note].filter(Boolean).join("，")||"可比"]),"");
+    root.append(detail);
   });
 };

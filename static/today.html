@@ -6,29 +6,54 @@
 <link rel="stylesheet" href="/static/css/ledger.css">
 <link rel="stylesheet" href="/static/css/today.css">
 <script type="module" src="/static/js/today.js"></script>
+<link rel="stylesheet" href="/static/css/desk.css">
 </head>
 <body>
-<header><div class="wrap line">
-<strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-<nav><a href="/today" aria-current="page">今日</a><a href="/monitor">行情监控</a><a href="/ledger">个人账本</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+<header><div class="wrap">
+  <strong class="brand"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#gold"/></svg>AurumDesk</strong>
+  <nav aria-label="主导航">
+    <a href="/today" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#today"/></svg>今日</a>
+    <a href="/monitor"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#monitor"/></svg>行情监控</a>
+    <a href="/ledger"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#ledger"/></svg>个人账本</a>
+    <a href="/review"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#review"/></svg>周报与复盘</a>
+  </nav>
 <small id="clock">正在读取本机数据</small>
 </div></header>
 <main class="wrap">
 <div class="line between title"><div class="line"><h1>今日金衡</h1><span id="date"></span></div>
-<div class="line actions"><button id="privacy" aria-pressed="false">隐藏金额</button><button id="reload">刷新</button></div></div>
+<div class="line actions"><button id="privacy" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#eye"/></svg><span>隐藏金额</span></button><button id="reload"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#refresh"/></svg>刷新</button></div></div>
 <p id="problem" role="alert" hidden></p>
 <section class="tape" aria-label="双市场行情">
-<div id="markets"></div>
+<div class="market-board">
+  <div id="markets"></div>
+  <section id="trend" aria-label="国内金价收盘走势">
+    <div class="trend-head">
+      <h2>Au99.99 <span>收盘走势</span></h2>
+      <div class="segments" role="group" aria-label="走势区间" id="trend-days">
+        <button data-days="30" aria-pressed="false">30 天</button>
+        <button data-days="90" aria-pressed="true">90 天</button>
+        <button data-days="365" aria-pressed="false">1 年</button>
+      </div>
+    </div>
+    <div class="trend-info"><span id="trend-value"></span><span id="trend-change"></span></div>
+    <div id="trend-plot"><p>正在读取上金所日线…</p></div>
+    <div class="trend-meta"><span id="trend-period"></span><a href="/monitor">查看行情 ↗</a></div>
+  </section>
+</div>
 <div id="formula"></div>
 <details id="attribution" class="record" hidden><summary></summary><div></div></details>
 </section>
 <div class="line between quote-strip"><p id="health"></p><a href="/monitor#runtime">运行自检 ↗</a></div>
+<details class="panel" id="calendar-panel">
+<summary><b>宏观日历</b><span id="calendar-next">正在读取日程…</span></summary>
+<div id="calendar-body"></div>
+</details>
 <div id="personal">
 <section class="ribbon">
 <div><h2>今日估算盈亏</h2><strong id="daily">—</strong><p id="covered"></p></div>
 <div><h2>参考市值</h2><strong id="assets-total">—</strong><p id="valuation-status"></p></div>
 <div><div id="budget-summary"></div><button type="button" class="link" id="budget-open">资金与回补 ↗</button></div>
-<div id="quick" class="line"><button id="decision-open" class="primary">方案试算</button><a href="/ledger">记账 ↗</a></div>
+<div id="quick" class="line"><button id="bank-open" type="button">银行报价</button><button id="decision-open" class="primary">方案试算</button><a href="/ledger">记账 ↗</a></div>
 </section>
 <section class="panel" id="decision-place">
 <div class="line between"><h2>决策助手</h2><div class="line"><button id="basket-open" class="link">多批比较</button><button id="goal-open" class="link">减仓条件</button><button id="log-open" class="link">已存方案</button></div></div>
@@ -37,7 +62,7 @@
 <div class="columns"><div>
 <section class="panel"><div class="line between"><h2>持仓与变动</h2><a href="/ledger">核对流水 ↗</a></div>
 <div id="assets"></div></section>
-<section class="panel"><div class="line between"><h2>我的渠道报价</h2><button id="add-quote">＋ 记录报价</button></div>
+<section class="panel"><div class="line between"><h2>我的渠道报价</h2><div class="line"><button id="compare-channels" class="link">含费比价</button><button id="add-quote">＋ 记录报价</button></div></div>
 <p>与本人交易方向一致，手动报价只供试算。按资产分别核对单位。</p>
 <div id="quotes"></div></section>
 </div><aside>
@@ -47,8 +72,24 @@
 </div>
 <p id="private-note" hidden>已隐藏个人资产与计划。点击“显示金额”恢复。</p>
 </main>
+<dialog id="bank-modal" aria-labelledby="bank-title">
+<div class="line between"><h2 id="bank-title">银行积存金</h2><button class="close" aria-label="关闭">×</button></div>
+<div class="line between"><p>客户视角 · 人民币元 / 克 · 未含额外费用</p><button class="link" id="bank-refresh">刷新报价</button></div>
+<div id="bank-board" role="status"></div>
+<p id="bank-status"></p>
+<p>公开参考价仅供核对。请在银行客户端确认产品、买卖方向和时间后登记。这里只读取公开报价，不会提交个人账本。</p>
+</dialog>
+<dialog id="channel-modal" aria-labelledby="channel-title"><form id="channel-form">
+<div class="line between"><h2 id="channel-title">渠道含费比价</h2><button class="close" type="button" aria-label="关闭">×</button></div>
+<p>选择同类投资金，按同一克重比较。填写这笔买入和卖出各自的总费用，免收填 0，留空不参与该方向比较。</p>
+<label>比较克重　<input name="quantity" inputmode="decimal" required value="1"></label>
+<div id="channel-options"></div>
+<p class="error" role="alert"></p><div id="channel-results" aria-live="polite"></div>
+<div class="footer"><button type="submit" class="primary">计算实付与实收</button></div>
+</form></dialog>
 <dialog id="price-modal" aria-labelledby="price-title"><form id="price-form">
 <div class="line between"><h2 id="price-title">记录渠道报价</h2><button type="button" class="close" aria-label="关闭">×</button></div>
+<p id="prefill-note" class="caution" hidden>请在渠道内核对价格和时间。只提供日期或报价已过期时，需重新填写。</p>
 <div class="fields">
 <label class="wide">标的与单位<select name="asset" required></select></label>
 <label>渠道<input name="channel" maxlength="80" required></label>

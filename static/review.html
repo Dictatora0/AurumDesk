@@ -7,11 +7,17 @@
 <link rel="stylesheet" href="/static/css/ledger.css">
 <link rel="stylesheet" href="/static/css/review.css">
 <script defer src="/static/js/review.js"></script>
+<link rel="stylesheet" href="/static/css/desk.css">
 </head>
 <body>
-<header><div class="wrap line">
-  <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-  <nav><a href="/today">今日</a><a href="/ledger">个人账本</a><a href="/ledger#funds">基金</a><a href="/monitor">行情监控</a><a href="/review" aria-current="page">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+<header><div class="wrap">
+  <strong class="brand"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#gold"/></svg>AurumDesk</strong>
+  <nav aria-label="主导航">
+    <a href="/today"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#today"/></svg>今日</a>
+    <a href="/monitor"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#monitor"/></svg>行情监控</a>
+    <a href="/ledger"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#ledger"/></svg>个人账本</a>
+    <a href="/review" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#review"/></svg>周报与复盘</a>
+  </nav>
   <small>本机数据 · 北京时间</small>
 </div></header>
 <main class="wrap">
@@ -75,6 +81,17 @@
           <button type="submit">比较本周方案</button>
         </form>
         <div id="compare-result"></div></details>
+      </article>
+      <article class="sheet" id="track">
+        <div class="line between"><h2>跨周决策表现</h2><small>截至现在 · 独立于所选周</small></div>
+        <p>逐笔比较当时的方案、同期原计划和已关联成交。正数表示相对对照多出的金额，负数表示少出的金额。</p>
+        <form id="track-form" class="line">
+          <label>留存范围 <select name="days"><option value="30">近 30 天</option><option value="90" selected>近 90 天</option><option value="365">近一年</option></select></label>
+          <label>观察期 <select name="horizon"><option>7</option><option>14</option><option>28</option></select> 天</label>
+          <label>模拟滑点（基点） <input name="slippage" type="number" required min="0" max="500" value="0"></label>
+          <button class="primary">评估表现</button>
+        </form>
+        <div id="track-results" aria-live="polite"></div>
       </article>
       <article class="sheet">
         <h2>计划执行偏差</h2>

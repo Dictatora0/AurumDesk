@@ -42,7 +42,7 @@ function initFunds(){
         el("small",q?(s.share?"所属日 ":"")+q.at:"尚无有效样本"));
       const ops=el("div",null,"line fund-ops");
       if(s.enabled){
-        ops.append(button("设提醒",()=>openRule(s)),button("建计划",()=>plansUI.openPlan(null,s.key)));
+        ops.append(button("设提醒",()=>openRule(s)),button("建计划",()=>plansUI.openPlan(s.key)));
       }
       ops.append(button(s.share?"登记申购":"登记买入",()=>s.share?subscribe(s):trade("buy",{kind:s.kind,details:s}),""),
         button("详情",()=>details(s)));

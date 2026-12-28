@@ -101,3 +101,18 @@ def compare_saved(q: DecisionReplay):
         return decision_review.compare(
             db, q.decision_id, q.horizon, q.slippage, int(time.time())
         )
+
+
+class PerformanceWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: Literal[30, 90, 365] = 90
+    horizon: Literal[7, 14, 28] = 7
+    slippage: int = Field(default=0, ge=0, le=500, strict=True)
+
+
+@router.post("/decisions/performance")
+def track_record(q: PerformanceWindow):
+    with connect() as db:
+        return decision_review.performance(
+            db, q.days, q.horizon, q.slippage, int(time.time())
+        )

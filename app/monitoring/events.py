@@ -74,7 +74,7 @@ def rules_for(db, symbol):
         )
 
 
-def measure(db, q, rule):
+def measure(db, q, rule, *, replay=False):
     mode = rule["mode"]
     if mode in ("above", "below"):
         return q["price"], None
@@ -91,14 +91,48 @@ def measure(db, q, rule):
         return (100 * sum(max(0, x) for x in changes) / denom if denom else 50), None
     target = q["ts"] - rule["minutes"] * 60
     tolerance = min(180, max(15, rule["minutes"] * 6))
-    base = db.execute(
-        """SELECT id,price FROM quotes WHERE symbol=? AND contract=? AND quality='ok'
-        AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1""",
-        (q["symbol"], q["contract"], target - tolerance, target),
-    ).fetchone()
+    bounds = (q["symbol"], q["contract"], target - tolerance, target)
+    sql = """SELECT id,price FROM quotes WHERE symbol=? AND contract=? AND quality='ok'
+        AND ts BETWEEN ? AND ?"""
+    if replay:
+        sql += " AND received<=? AND id<?"
+        bounds += (q["received"], q["id"])
+    base = db.execute(sql + " ORDER BY ts DESC LIMIT 1", bounds).fetchone()
     if not base:
         return None, None
     return round((q["price"] / base["price"] - 1) * 100, 8), base["id"]
+
+
+def trigger_level(r, value):
+    mode = r["mode"]
+    adjusted = {"down": -value, "abs": abs(value)}.get(mode, value)
+
+    def hit(threshold):
+        return (
+            adjusted <= threshold
+            if mode in ("below", "rsi_low")
+            else adjusted >= threshold
+        )
+
+    level = (
+        2 if r["major"] is not None and hit(r["major"]) else int(hit(r["threshold"]))
+    )
+    if mode == "abs" and value < 0:
+        level = -level
+    return level
+
+
+def crossing(old, level):
+    return level and (level * old <= 0 or abs(level) > abs(old))
+
+
+def delivery_reason(rule, now, night, last, level):
+    if level < 2:
+        if night:
+            return "quiet"
+        if last and now - last < rule["cooldown"] * 60:
+            return "cooldown"
+    return "send"
 
 
 def evaluate(db, q, now, fx_only=False, *, recheck=None):
@@ -110,22 +144,7 @@ def evaluate(db, q, now, fx_only=False, *, recheck=None):
         if value is None:
             continue
         mode = r["mode"]
-        adjusted = {"down": -value, "abs": abs(value)}.get(mode, value)
-
-        def hit(threshold):
-            return (
-                adjusted <= threshold
-                if mode in ("below", "rsi_low")
-                else adjusted >= threshold
-            )
-
-        level = (
-            2
-            if r["major"] is not None and hit(r["major"])
-            else int(hit(r["threshold"]))
-        )
-        if mode == "abs" and value < 0:
-            level = -level
+        level = trigger_level(r, value)
         state = db.execute(
             "SELECT * FROM alert_states WHERE rule=? AND contract=?",
             (key, q["contract"]),
@@ -144,16 +163,11 @@ def evaluate(db, q, now, fx_only=False, *, recheck=None):
                 ON CONFLICT(rule,contract) DO UPDATE SET level=excluded.level,last_quote=excluded.last_quote""",
                 (key, q["contract"], level, last, q["id"]),
             )
-        if not level or (level * old > 0 and abs(level) <= abs(old)):
+        if not crossing(old, level):
             continue
         level = abs(level)
         night = quiet_period(db, now)
-        reason = "send"
-        if level < 2:
-            if night:
-                reason = "quiet"
-            elif last and now - last < r["cooldown"] * 60:
-                reason = "cooldown"
+        reason = delivery_reason(r, now, night, last, level)
         label = q["contract"] or q["symbol"]
         if mode.startswith("rsi"):
             label += f" RSI {value:.2f}"

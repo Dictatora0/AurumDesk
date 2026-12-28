@@ -117,6 +117,13 @@ def monitor():
         result["rules"] = [
             dict(r) for r in db.execute("SELECT * FROM rules ORDER BY id")
         ]
+        result["original_rules"] = [
+            dict(row)
+            for row in db.execute(
+                """SELECT id,name,rule_type,threshold,enabled,cooldown_minutes
+                FROM custom_alert_rules ORDER BY id"""
+            )
+        ]
         for rule in result["rules"]:
             if not rule["enabled"]:
                 continue
@@ -179,6 +186,16 @@ def notification_detail(key: str):
 @router.get("/api/v2/events/{key}")
 def event_detail(key: str):
     return read_detail(key, by_event=True)
+
+
+@router.post("/api/v2/rules/simulate")
+def preview_rule(rule: Rule, days: int = Query(30, ge=7, le=90)):
+    from app.monitoring.replay import preview
+
+    if days not in (7, 30, 90):
+        raise HTTPException(422, "请选择 7、30 或 90 天")
+    with connect() as db:
+        return preview(db, rule.model_dump(), days, int(time.time()))
 
 
 @router.post("/api/v2/rules")

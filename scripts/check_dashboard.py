@@ -161,6 +161,15 @@ with (
             page.screenshot(path=str(work / "monitor.png"))
             assert page.locator("#plot canvas").count() > 0
             assert page.locator("#runtime").count() == 1
+            assert "60 个交易日" in page.locator("#origin").inner_text()
+            assert "787.00" in page.locator("#extremes").inner_text()
+            page.locator('#chart-type [data-style="area"]').click()
+            assert (
+                page.locator('#chart-type [aria-pressed="true"]').inner_text()
+                == "收盘线"
+            )
+            assert page.locator("#plot canvas").count() > 0
+            page.locator('#chart-type [data-style="candle"]').click()
             assert requests.count("bars") == 1, requests.count("bars")
             await_refresh = "async () => {await refresh();await refresh()}"
             page.evaluate(await_refresh)
@@ -180,7 +189,21 @@ with (
             page.wait_for_load_state("networkidle")
             assert requests.count("monitor") == old_count + 1
             assert requests.count("bars") == 1
-            print("background suspension and unchanged chart requests checked")
+            page.locator('#range [data-days="0"]').click()
+            page.get_by_role("button", name="查看 90 天日线").wait_for()
+            assert page.locator("#chart-type").is_hidden()
+            page.get_by_role("button", name="查看 90 天日线").click()
+            page.locator("#plot canvas").first.wait_for()
+            assert page.locator("#chart-type").is_visible()
+            with page.expect_response(
+                lambda r: r.url.endswith("/api/v2/bars?days=10000")
+            ) as all_days:
+                page.locator('#range [data-days="10000"]').click()
+            assert all_days.value.ok
+            page.locator("#plot canvas").first.wait_for()
+            print(
+                "chart modes, empty intraday, background suspension and unchanged requests checked"
+            )
             assert "夜间持续监控" in page.locator("#readiness").inner_text()
             page.locator("#source-log summary").click()
             assert "XAU/USD" in page.locator("#feed-log").inner_text()
@@ -188,7 +211,28 @@ with (
             page.locator("#transitions summary").click()
             assert "系统唤醒" in page.locator("#machine-events").inner_text()
             page.locator("#runtime").screenshot(path=str(work / "runtime.png"))
+            assert not page.locator("#original-rules").is_visible()
+            assert page.evaluate("""async()=> (await fetch(
+              '/api/alerts?name=sample&rule_type=price_below&threshold=680&channels=system',
+              {method:'POST'})).ok""")
+            page.reload()
+            page.locator("#original-rules summary").click()
+            page.locator("#original-rules").get_by_text("暂停提醒").click()
+            page.locator("#original-rules").get_by_text("恢复提醒").click()
+            page.locator("#original-rules").get_by_text("暂停提醒").wait_for()
+            page.once("dialog", lambda d: d.accept())
+            page.locator("#original-rules").get_by_text("删除", exact=True).click()
+            page.locator("#original-rules").wait_for(state="hidden")
             page.get_by_role("button", name="添加规则").click()
+            page.locator("input[name=threshold]").fill("700")
+            page.locator("#test-days").select_option("7")
+            page.locator("#test-rule").click()
+            page.locator("#rule-results").get_by_text(
+                "样本不足", exact=False
+            ).wait_for()
+            page.locator("#editor").screenshot(path=str(work / "rule-preview.png"))
+            page.locator("input[name=threshold]").fill("701")
+            assert not page.locator("#rule-results").inner_text()
             page.locator("input[name=threshold]").fill("700")
             page.get_by_text("保存规则").click()
             page.get_by_text("700 元/克").first.wait_for()
@@ -210,6 +254,13 @@ with (
             page.evaluate("window.scrollTo(0,0)")
             page.wait_for_timeout(400)
             page.screenshot(path=str(work / "mobile.png"))
+            page.wait_for_function(
+                "() => chart.timeScale().getVisibleLogicalRange()?.from < 1"
+            )
+            assert page.evaluate("chart.timeScale().getVisibleLogicalRange().to >= 59")
+            assert page.locator("#rules .scroll").evaluate(
+                "(node) => node.scrollWidth <= node.clientWidth"
+            )
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             page.locator("#runtime").screenshot(path=str(work / "runtime-mobile.png"))
             assert not errors, errors
@@ -322,7 +373,9 @@ with (
             print("ledger ui and CSV/XLSX checks passed")
             page.goto(url + "/")
             page.wait_for_load_state("networkidle")
-            assert page.evaluate("typeof Chart !== 'undefined'"), errors
+            page.wait_for_url("**/today")
+            page.locator("#calendar-next").wait_for()
+            assert not page.locator('nav a[href="/"]').count()
             page.goto(url + "/ledger")
             page.locator("#new-plan").click()
             page.locator("#plan-name").fill("六月积存")
@@ -373,33 +426,12 @@ with (
             page.get_by_text("恢复提醒", exact=True).click()
             page.get_by_text("暂停提醒", exact=True).wait_for()
             page.set_viewport_size({"width": 1320, "height": 900})
-            page.goto(url + "/")
-            page.locator("#range-switch [data-range='1Y']").click()
-            page.wait_for_load_state("networkidle")
-            assert page.evaluate(
-                "Chart.getChart('priceChart')?.data.datasets.some(d=>d.label.startsWith('持仓均价'))"
-            ), errors
-            kinds = page.evaluate(
-                "Chart.getChart('priceChart').data.datasets.map(d=>d.label)"
-            )
-            assert all(
-                any(x.startswith(kind) for x in kinds)
-                for kind in ("实际买入", "实际卖出", "批次目标", "策略信号")
-            )
-            assert (
-                page.evaluate(
-                    "Chart.getChart('priceChart').data.datasets.find(d=>d.label==='实际买入').data.length"
-                )
-                == 1
-            )
-            index, last = page.evaluate("""() => {
-              const chart=Chart.getChart("priceChart");
-              const series=chart.data.datasets.findIndex(d=>d.label==="实际买入");
-              return [chart.getDatasetMeta(series)._parsed[0].x, chart.data.labels.length-1];
-            }""")
-            assert index == last, (index, last)
-            page.locator(".chart-section").screenshot(path=str(work / "plan-chart.png"))
-            page.locator("#review-plan").click()
+            page.goto(url + "/static/index.html")
+            page.wait_for_url("**/today")
+            page.locator('nav a[href="/ledger"]').click()
+            page.locator("#new-plan").click()
+            page.locator("#plan-reference").fill("700")
+            page.locator("#generate-plan").click()
             page.locator("#plan-name").fill("另一份计划")
             page.locator("#plan-editor [type=submit]").click()
             page.get_by_role("heading", name="另一份计划").wait_for()
@@ -408,7 +440,9 @@ with (
             page.wait_for_url("**/ledger#plan-1")
             page.get_by_role("heading", name="六月积存").wait_for()
             assert page.locator("#plan-selector").input_value() == "1"
-            print("plan, ledger, markers, notification route and mobile checks passed")
+            print(
+                "plan, ledger, home redirect, notification route and mobile checks passed"
+            )
             # Seed published data only in the throw-away DB, without live polling.
             with sqlite3.connect(str(Path(folder) / "monitor.db")) as db:
                 stamp = int(time.time())
@@ -570,11 +604,88 @@ with (
             page.goto(url + "/today")
             page.locator("#assets .record").first.wait_for()
             assert "Au99.99" in page.locator("#markets").inner_text()
+            trend = page.locator('#trend-plot [role="slider"]')
+            trend.wait_for()
+            assert "60 个交易日" in page.locator("#trend-period").inner_text()
+            n_bars = requests.count("bars")
+            page.locator('#trend-days [data-days="30"]').click()
+            assert int(trend.get_attribute("aria-valuemax")) < 59
+            trend.press("Home")
+            assert trend.get_attribute("aria-valuenow") == "0"
+            first_close = page.locator("#trend-value").inner_text()
+            trend.press("ArrowRight")
+            assert first_close != page.locator("#trend-value").inner_text()
+            page.locator('#trend-days [data-days="365"]').click()
+            assert trend.get_attribute("aria-valuemax") == "59"
+            page.locator('#trend-days [data-days="90"]').click()
+            assert requests.count("bars") == n_bars
             page.locator("#privacy").click()
             assert not page.locator("#personal").is_visible()
+            assert trend.is_visible()
+            page.reload()
+            trend.wait_for()
+            assert page.locator("#personal").is_hidden()
+            assert page.locator("#privacy").inner_text() == "显示金额"
             page.locator("#privacy").click()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.locator("#calendar-panel summary").click()
+            page.locator("#calendar-body h3").first.wait_for()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             page.screenshot(path=str(work / "today-390.png"), full_page=True)
+            page.locator("#calendar-panel summary").click()
+            page.locator("#bank-open").click()
+            page.locator("#bank-status").get_by_text("离线模式", exact=False).wait_for()
+            page.keyboard.press("Escape")
+            page.route(
+                "**/api/v2/today/banks",
+                lambda route: route.fulfill(
+                    json={
+                        "offline": False,
+                        "fetched": int(time.time()),
+                        "items": [
+                            {
+                                "name": "合成银行甲",
+                                "at": int(time.time()) - 1,
+                                "ask": "698",
+                                "bid": "694",
+                                "fresh": True,
+                            },
+                            {
+                                "name": "合成银行乙",
+                                "at": None,
+                                "day": "2026-12-18",
+                                "ask": "699",
+                                "bid": "698",
+                                "fresh": False,
+                            },
+                            {
+                                "name": "合成渠道丙",
+                                "at": int(time.time()) - 500,
+                                "last": "700",
+                                "fresh": False,
+                            },
+                        ],
+                    }
+                ),
+            )
+            page.locator("#bank-open").click()
+            page.locator("#bank-board").get_by_text("仅参考", exact=False).wait_for()
+            assert page.locator("#bank-modal").evaluate(
+                "(el)=>el.scrollWidth<=el.clientWidth"
+            )
+            page.locator("#bank-modal").screenshot(path=str(work / "banks-mobile.png"))
+            page.locator("#bank-board .bank-row").nth(1).get_by_role("button").click()
+            assert not page.locator("#price-form [name=at]").input_value()
+            assert not page.locator("#price-form [name=ask]").input_value()
+            page.keyboard.press("Escape")
+            page.locator("#bank-open").click()
+            page.locator("#bank-board .bank-row").first.get_by_role("button").click()
+            assert page.locator("#price-form [name=ask]").input_value() == "698"
+            page.locator("#price-form button[type=submit]").click()
+            page.locator("#quotes").get_by_text(
+                "合成银行甲", exact=False
+            ).first.wait_for()
+            page.unroute("**/api/v2/today/banks")
             page.set_viewport_size({"width": 1320, "height": 920})
             page.locator("#add-quote").click()
             form = page.locator("#price-form")
@@ -585,6 +696,24 @@ with (
             page.locator("#quotes").get_by_text(
                 "测试银行", exact=False
             ).first.wait_for()
+            page.locator("#compare-channels").click()
+            for row in page.locator(".cost-line").all():
+                row.locator("input[type=checkbox]").check()
+                row.locator("[name=buy_fee]").fill("0")
+            page.locator("#channel-form button[type=submit]").click()
+            page.locator("#channel-results").get_by_text("买入实付最低").wait_for()
+            assert (
+                "测试银行"
+                in page.locator("#channel-results .row")
+                .filter(has_text="买入实付最低")
+                .inner_text()
+            )
+            page.locator("#channel-modal").screenshot(
+                path=str(work / "channel-comparison.png")
+            )
+            page.locator("#channel-form [name=quantity]").fill("2")
+            assert not page.locator("#channel-results").inner_text()
+            page.keyboard.press("Escape")
             page.screenshot(path=str(work / "today.png"), full_page=True)
             assert not errors, errors
             print("today: privacy, assets, channel quotes, 390 + 1320")
@@ -651,6 +780,11 @@ with (
             ).first.wait_for()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            page.locator("#track-form button").click()
+            page.locator(".track-metrics").wait_for()
+            page.locator("#track-results summary").click()
+            page.locator("#track").screenshot(path=str(work / "performance.png"))
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             assert before_trades == page.evaluate(
                 "fetch('/api/v2/transactions').then(r=>r.json()).then(v=>v.items.length)"
             )
@@ -701,6 +835,19 @@ with (
             assert not errors, errors
             print(
                 "partial replenishment 200/700 verified, keyboard and mobile checks passed"
+            )
+            page.route(
+                "**/api/v2/bars?days=365",
+                lambda route: route.fulfill(json={"items": []}),
+            )
+            page.goto(url + "/today")
+            page.locator("#trend-plot").get_by_text(
+                "暂无官方日线", exact=False
+            ).wait_for()
+            assert page.locator("#trend-value").inner_text() == ""
+            assert not errors, errors
+            print(
+                "empty series, range selection, keyboard and privacy persistence passed"
             )
             browser.close()
     finally:

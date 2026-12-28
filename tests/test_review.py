@@ -649,3 +649,181 @@ def test_relinked_correction_keeps_original_and_counts_current_once(c):
     row = d["rows"][0]
     assert row["status"] == "已成交" and row["actual"] == "1191.00"
     assert row["trades"] == [replacement] and row["invalid"] == [buy]
+
+
+def test_track_record_separates_simulations_actual_fills_and_unavailable(
+    c, monkeypatch
+):
+    t = ts("2026-06-10", "10:00")
+    end = t + 604800
+    monkeypatch.setattr("app.api.review.time.time", lambda: end + 600)
+    with connect(write=True) as db:
+        key = saved_case(db, t)
+        saved_case(db, t - 3, executable_quantity="0")
+        saved_case(db, t + 90000)
+        saved_case(db, t - 2 * 86400)
+        for at, stamp, ask, bid in [
+            (t + 60, "2026-06-10 10:01:00", "605", "604"),
+            (end, "2026-06-17 10:00:00", "621", "620"),
+            (end + 1, "2026-06-17 09:59:59", "901", "900"),
+        ]:
+            db.execute(
+                """INSERT INTO channel_quotes(asset,channel,created,at,ask,bid,source)
+            VALUES('gold','银行',?,?,?,?,'test')""",
+                (at, stamp, ask, bid),
+            )
+        buy = trade(db, "buy", "2026-06-10 11:00", "1", "610", "2", channel="银行")
+        db.execute("UPDATE ledger_entries SET created=? WHERE id=?", (t + 3600, buy))
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,created,trade_id,sequence) VALUES(?,?,?,1)",
+            (key, t + 3600, buy),
+        )
+    path = API + "/decisions/performance"
+    res = c.post(path, json={"days": 90, "horizon": 7})
+    assert res.status_code == 200
+    d = res.json()
+    assert d["total"] == 4 and d["pending"] == 1 and d["missing"] == 2
+    assert d["vs_hold"] == dict(count=1, better=1, equal=0, worse=0, median="29.00")
+    assert d["vs_plan"]["count"] == 0 and d["vs_plan"]["median"] is None
+    assert d["actual"]["median"] == "8.00" and d["actual"]["count"] == 1
+    assert next(r for r in d["rows"] if r["id"] == key)["actual"] == "8.00"
+    with connect(write=True) as db:
+        db.execute(
+            "UPDATE ledger_entries SET changed=?,state='void' WHERE id=?",
+            (end + 5, buy),
+        )
+    assert c.post(path, json={}).json()["actual"]["count"] == 0
+    assert c.post(path, json={"days": 9999}).status_code == 422
+
+
+def test_performance_counts_ties_and_separate_plan_denominator(c, monkeypatch):
+    t = ts("2026-06-10", "10:00")
+    end = t + 604800
+    monkeypatch.setattr("app.api.review.time.time", lambda: end + 600)
+    with connect(write=True) as db:
+        saved_case(db, t, batch=1, executable_quantity="0")
+        saved_case(db, t + 1)
+        db.execute(
+            """INSERT INTO quotes(symbol,ts,received,price,source,quality)
+                      VALUES('Au99.99',?,?,600,'test','ok')""",
+            (t + 30, t + 30),
+        )
+        for at, stamp, ask, bid in [
+            (t + 60, "2026-06-10 10:01:00", "605", "604"),
+            (end, "2026-06-17 10:00:00", "601", "600"),
+        ]:
+            db.execute(
+                """INSERT INTO channel_quotes(asset,channel,created,at,ask,bid,source)
+               VALUES('gold','银行',?,?,?,?,'test')""",
+                (at, stamp, ask, bid),
+            )
+    r = c.post(API + "/decisions/performance", json={})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["vs_hold"] == dict(count=2, better=0, equal=1, worse=1, median="-5.50")
+    assert d["vs_plan"] == dict(count=1, better=1, equal=0, worse=0, median="11.00")
+
+
+def test_performance_excludes_blocked_orders_and_uses_latest_observed_time(
+    c, monkeypatch
+):
+    t = ts("2026-06-10", "10:00")
+    end = t + 604800
+    monkeypatch.setattr("app.api.review.time.time", lambda: end + 600)
+    with connect(write=True) as db:
+        saved_case(db, t, executable_quantity=None, blockers=["缺可售证明"])
+        key = saved_case(db, t + 1)
+        for at, stamp, ask, bid in [
+            (t + 60, "2026-06-10 10:01:00", "605", "604"),
+            (end - 1, "2026-06-17 09:59:59", "621", "620"),
+            (end, "2026-06-17 09:59:43", "701", "700"),
+        ]:
+            db.execute(
+                """INSERT INTO channel_quotes(asset,channel,created,at,ask,bid,source)
+               VALUES('gold','银行',?,?,?,?,'test')""",
+                (at, stamp, ask, bid),
+            )
+    d = c.post(API + "/decisions/performance", json={}).json()
+    assert d["missing"] == 1 and d["vs_hold"]["count"] == 1
+    assert d["vs_hold"]["median"] == "29.00"
+    assert (
+        c.post(API + "/decisions/simulate", json={"decision_id": key}).json()[
+            "end_price"
+        ]
+        == "620"
+    )
+
+
+def test_sell_observed_performance_excludes_late_associations(c, monkeypatch):
+    import json
+
+    t = ts("2026-06-10", "10:00")
+    end = t + 604800
+    monkeypatch.setattr("app.api.review.time.time", lambda: end + 600)
+    with connect(write=True) as db:
+        key = db.execute(
+            """INSERT INTO decision_snapshots(trigger_key,digest,visible_at,ledger_version,
+        asset,side,inputs,result,automatic) VALUES('sell','sell',?,0,'gold','sell',?,'{}',0)""",
+            (t, json.dumps(dict(channel="银行"))),
+        ).lastrowid
+        db.execute(
+            """INSERT INTO channel_quotes(asset,channel,created,at,bid,source)
+            VALUES('gold','银行',?,'2026-06-17 10:00:00','600','test')""",
+            (end,),
+        )
+        for i, (amount, linked) in enumerate(
+            [("610", t + 20), ("620", t + 30), ("680", end + 1)], 1
+        ):
+            sid = trade(
+                db, "sell", "2026-06-10 10:00:10", "1", amount, "1", channel="银行"
+            )
+            db.execute("UPDATE ledger_entries SET created=? WHERE id=?", (t + 10, sid))
+            db.execute(
+                "INSERT INTO decision_outcomes(decision_id,trade_id,created,sequence) VALUES(?,?,?,?)",
+                (key, sid, linked, i),
+            )
+    d = c.post(API + "/decisions/performance", json={}).json()
+    assert d["actual"] == dict(count=1, better=1, equal=0, worse=0, median="28.00")
+
+
+def test_performance_counts_relinked_correction_once_before_horizon(c, monkeypatch):
+    t = ts("2026-06-10", "10:00")
+    end = t + 604800
+    clock = [t + 3600]
+    monkeypatch.setattr("app.api.review.time.time", lambda: clock[0])
+    with connect(write=True) as db:
+        key = saved_case(db, t)
+        buy = trade(db, "buy", "2026-06-10 10:05", "1", "604", "1", channel="银行")
+        store.finish(db)
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,trade_id,created,sequence) VALUES(?,?,?,1)",
+            (key, buy, t + 3600),
+        )
+        clock[0] += 60
+        store.amend(
+            db,
+            buy,
+            normalize(
+                dict(
+                    kind="gold",
+                    side="buy",
+                    at="2026-06-10 10:05",
+                    quantity="1",
+                    amount="606",
+                    fee="1",
+                    channel="银行",
+                )
+            ),
+        )
+        db.execute(
+            "INSERT INTO decision_outcomes(decision_id,trade_id,created,sequence) VALUES(?,?,?,1)",
+            (key, store.active(db)[0]["id"], clock[0]),
+        )
+        db.execute(
+            """INSERT INTO channel_quotes(asset,channel,created,at,bid,source)
+            VALUES('gold','银行',?,'2026-06-17 10:00:00','600','test')""",
+            (end,),
+        )
+    clock[0] = end + 100
+    d = c.post(API + "/decisions/performance", json={}).json()
+    assert d["actual"] == dict(count=1, better=0, equal=0, worse=1, median="-7.00")

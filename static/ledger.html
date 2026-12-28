@@ -8,15 +8,24 @@
 <script src="/static/js/funds.js" defer></script>
 <script src="/static/js/plans.js" defer></script>
 <script src="/static/js/ledger.js" defer></script>
+<link rel="stylesheet" href="/static/css/desk.css">
 </head>
 <body>
-<header><div class="wrap line">
-  <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-  <nav><a href="/today">今日</a><a href="/ledger" aria-current="page">个人账本</a><a href="#funds">基金</a><a href="/monitor">行情监控</a><a href="/monitor#rules">提醒设置</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+<header><div class="wrap">
+  <strong class="brand"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#gold"/></svg>AurumDesk</strong>
+  <nav aria-label="主导航">
+    <a href="/today"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#today"/></svg>今日</a>
+    <a href="/monitor"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#monitor"/></svg>行情监控</a>
+    <a href="/ledger" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#ledger"/></svg>个人账本</a>
+    <a href="/review"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#review"/></svg>周报与复盘</a>
+  </nav>
   <small id="connection">正在读取本机账本</small>
 </div></header>
 <main class="wrap">
-  <div class="title line between"><h1>我的黄金</h1><a class="link" href="/today#budget">资金与回补 ↗</a>
+  <div class="title line between"><h1>我的黄金</h1><div class="tools">
+      <a href="#plan-panel">分批计划</a><a href="#funds">基金</a>
+      <a href="/today#budget">资金与回补</a><a href="/monitor#rules">提醒设置</a>
+    </div>
     <div class="line actions"><button id="open-import">导入交易</button><button id="create" class="primary">＋ 记一笔</button></div>
   </div>
   <p id="feedback" role="status" hidden></p>

@@ -1,7 +1,7 @@
 import os
 import asyncio
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from datetime import datetime, timedelta
@@ -91,31 +91,6 @@ def cleanup_old_logs():
             )
     except Exception as e:
         logger.error(f"Log cleanup error: {e}")
-
-
-def asset_version(path: str) -> str:
-    try:
-        return str(int(os.path.getmtime(path)))
-    except OSError:
-        return "0"
-
-
-def render_index_html(static_dir: str) -> str:
-    index_path = os.path.join(static_dir, "index.html")
-    with open(index_path, "r", encoding="utf-8") as f:
-        html = f.read()
-
-    replacements = {
-        "/static/css/style.css": f"/static/css/style.css?v={asset_version(os.path.join(static_dir, 'css', 'style.css'))}",
-        "/static/js/websocket.js": f"/static/js/websocket.js?v={asset_version(os.path.join(static_dir, 'js', 'websocket.js'))}",
-        "/static/js/candlestick.js": f"/static/js/candlestick.js?v={asset_version(os.path.join(static_dir, 'js', 'candlestick.js'))}",
-        "/static/js/chart.js": f"/static/js/chart.js?v={asset_version(os.path.join(static_dir, 'js', 'chart.js'))}",
-    }
-
-    for original, versioned in replacements.items():
-        html = html.replace(original, versioned)
-
-    return html
 
 
 def prewarm_core_cache() -> dict:
@@ -213,6 +188,13 @@ def create_app() -> FastAPI:
 
     static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "static"))
     if os.path.isdir(static_dir):
+        # The ticket exchange at / still runs first in LocalAccess.
+        @app.get("/", include_in_schema=False)
+        @app.get("/index.html", include_in_schema=False)
+        @app.get("/static/index.html", include_in_schema=False)
+        def home():
+            return RedirectResponse("/today", headers={"Cache-Control": "no-store"})
+
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
         @app.get("/today")
@@ -235,12 +217,6 @@ def create_app() -> FastAPI:
             with open(os.path.join(static_dir,"monitor.html"),encoding="utf-8") as page:
                 return HTMLResponse(page.read(),headers={"Cache-Control":"no-store"})
 
-        @app.get("/")
-        def index():
-            return HTMLResponse(
-                content=render_index_html(static_dir),
-                headers={"Cache-Control": "no-store"},
-            )
     else:
         logger.warning("Static directory not found: %s", static_dir)
 

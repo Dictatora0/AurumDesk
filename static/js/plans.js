@@ -26,12 +26,6 @@ function initPlans(){
     if(current)select.value=current.id;
     showPlan();
     if(requested)$("plan-panel").scrollIntoView({block:"nearest"});
-    if(initial&&location.hash==="#trial"){
-      history.replaceState(null,"","/ledger");
-      const raw=sessionStorage.getItem("goldprice-trial");
-      sessionStorage.removeItem("goldprice-trial");
-      openPlan(raw?JSON.parse(raw):null);
-    }
     initial=false;
   }
   select.onchange=()=>{
@@ -154,16 +148,16 @@ function initPlans(){
   };
 
   const error=msg=>{editor.querySelector(".error").textContent=msg;};
-  function openPlan(trial=null,key="gold"){
+  function openPlan(key="gold"){
     editor.reset();
     const pick=$("plan-asset");
     pick.replaceChildren(new Option("投资金 · Au99.99","gold"),...data.funds.items.map(s=>new Option(s.name+" · "+s.code+(s.enabled?"":"（已暂停）"),s.key)));
     pick.value=key;
-    pick.onchange=()=>preset(null);
-    preset(trial);
+    pick.onchange=preset;
+    preset();
     $("plan-modal").showModal();
   }
-  function preset(trial){
+  function preset(){
     error("");
     draft.replaceChildren();
     needsTrial=false;
@@ -172,15 +166,9 @@ function initPlans(){
     write("plan-price-label","初始参考价（元/"+unit(selected())+"）");
     write("plan-target-label","目标（元/"+unit(selected())+"）");
     $("plan-name").value=(instrumentRow?.name||"投资金")+"计划 "+(1+data.plans.length);
-    $("plan-reference").value=trial?.reference||ref?.price||"";
-    write("plan-hint",trial?"已带入详细分析的试算，请核对后保存。":
-      ref?ref.source+" · "+ref.at+"，保存后目标价将保持不变。":"可手动填写参考价，待收到有效报价后开始监控。");
-    if(trial){
-      $("plan-count").value=trial.rows.length;
-      $("plan-step").value=trial.step;
-      if(trial.rows.some(r=>r.budget))$("plan-budget").value=trial.rows.reduce((a,r)=>a+Number(r.budget),0).toFixed(2);
-      showDraft(trial.rows);
-    }else if(ref)generate();
+    $("plan-reference").value=ref?.price||"";
+    write("plan-hint",ref?ref.source+" · "+ref.at+"，保存后目标价将保持不变。":"可手动填写参考价，待收到有效报价后开始监控。");
+    if(ref)generate();
     else updateTrial();
   }
   function showDraft(rows){
@@ -233,7 +221,7 @@ function initPlans(){
   };
   draft.oninput=updateTrial;
   $("generate-plan").onclick=generate;
-  $("new-plan").onclick=()=>openPlan(null);
+  $("new-plan").onclick=()=>openPlan();
   editor.onsubmit=e=>{
     e.preventDefault();
     if(needsTrial)return;

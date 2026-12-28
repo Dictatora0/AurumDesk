@@ -2,6 +2,7 @@
 
 import time
 from fastapi import APIRouter
+from pydantic import Field
 from app.collectors.funds import CATALOG
 from app.collectors.markets import DOM, SPOT
 from config import settings
@@ -134,3 +135,37 @@ def today():
             plans=groups,
             tasks=dict(pending=pending, events=recent),
         )
+
+
+@router.get("/calendar")
+def economic_calendar():
+    from app.analyzers.calendar import calendar
+
+    with connect() as db:
+        return calendar(db, int(time.time()))
+
+
+@router.get("/banks")
+def bank_quotes():
+    from app.collectors.bank_gold import board
+
+    return board()
+
+
+class QuoteCost(Payload):
+    id: int = Field(gt=0, lt=2**63)
+    buy_fee: str = ""
+    sell_fee: str = ""
+
+
+class Comparison(Payload):
+    quantity: str
+    channels: list[QuoteCost] = Field(min_length=2, max_length=30)
+
+
+@router.post("/compare")
+def compare_quotes(request: Comparison):
+    from app.analyzers.channel_comparison import compare_channels
+
+    with connect() as db:
+        return compare_channels(db, request, int(time.time()))

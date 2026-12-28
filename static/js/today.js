@@ -1,5 +1,7 @@
+import {observations,refreshCalendar} from "./observations.js";
 import "./decisions.js";
 import "./budgets.js";
+import {refreshTrend} from "./trend.js";
 import {$,el,link,button,price,money,signed,stamp,localTime,details,api,formData,submit} from "./desk.js";
 
 let state,loading=false;
@@ -7,9 +9,12 @@ const status={live:"有效",missing:"缺报价",stale:"已过期",closed:"休市
 const forms={bank:"银行积存金",online:"互联网黄金",bar:"金条",coin:"金币"};
 const tone=n=>Number(n)>0?"increase":Number(n)<0?"decrease":"";
 
-function instrument(title,q,trace){
+function instrument(title,symbol,q,trace){
   const box=el("div",null,"instrument"),data=el("div"),spark=el("div",null,"spark");
-  data.append(el("h2",title),el("strong",price(q.price)),el("small",q.unit));
+  const head=el("h2",title),amount=el("div",null,"amount");
+  head.append(el("span",symbol),el("em",status[q.state],q.state));
+  amount.append(el("strong",price(q.price)),el("small",q.unit));
+  data.append(head,amount);
   if(trace.length>1){
     const points=trace.map(t=>t[1]),low=Math.min(...points),high=Math.max(...points);
     const width=trace.at(-1)[0]-trace[0][0]||1;
@@ -22,14 +27,18 @@ function instrument(title,q,trace){
     }).join(" "));
     path.setAttribute("fill","none");path.setAttribute("stroke","#f2d187");path.setAttribute("stroke-width","2");
     svg.append(path);spark.append(svg,el("small","近一小时　"+price(low)+" – "+price(high)));
-  }else spark.append(el("small","等待连续报价"));
-  box.append(data,spark,el("p",[status[q.state],q.source,q.ts&&stamp(q.ts)].filter(Boolean).join("　")));
+  }
+  box.append(data);
+  if(spark.childElementCount)box.append(spark);
+  const info=el("p",q.source||"等待首次报价");
+  if(q.ts)info.append(el("time",stamp(q.ts)));
+  box.append(info);
   return box;
 }
 function market(s){
   const m=s.markets,q=m.items;
-  $("markets").replaceChildren(instrument("国内金价　Au99.99",q["Au99.99"],s.traces["Au99.99"]),
-    instrument("国际现货　XAU/USD",q["XAU/USD"],s.traces["XAU/USD"]));
+  $("markets").replaceChildren(instrument("国内金价","Au99.99",q["Au99.99"],s.traces["Au99.99"]),
+    instrument("国际现货","XAU/USD",q["XAU/USD"],s.traces["XAU/USD"]));
   const fx=q["USD/CNY"],cn=q["XAU/CNY"];
   const cells=[["美元兑人民币",price(fx.price,4),status[fx.state]+"　"+stamp(fx.ts)],
     ["国际折算",cn.state==="live"?money(cn.price)+"/克":"—","国际现货 × 汇率 ÷ 31.1034768"],
@@ -75,12 +84,12 @@ function asset(item){
 function render(s){
   market(s);
   $("date").textContent=s.performance.day;
-  $("clock").textContent="北京时间 "+stamp(s.as_of);
+  $("clock").textContent="北京时间 "+stamp(s.as_of).slice(-8);
   const p=s.performance,a=p.items;
   $("daily").textContent=signed(p.total);$("daily").className=tone(p.total);
   $("covered").textContent=p.coverage.total?"已计算 "+p.coverage.count+" / "+p.coverage.total+" 项":"暂无可比资产";
   $("assets-total").textContent=money(p.value);
-  $("valuation-status").textContent=p.unpriced?p.unpriced+" 项缺少估值":"按各项最近参考价";
+  $("valuation-status").textContent=!a.length?"暂无持仓":p.unpriced?p.unpriced+" 项缺少估值":"按各项最近参考价";
   const open=new Set([...$("assets").querySelectorAll("details[open]")].map(t=>t.dataset.key));
   $("assets").replaceChildren(...a.map(v=>{const d=asset(v);d.dataset.key=v.key;d.open=open.has(v.key);return d;}));
   if(!a.length)$("assets").append(link("尚未登记持仓。前往账本录入期初或导入交易 ↗","/ledger","row"));
@@ -114,15 +123,17 @@ function render(s){
 function warn(message){
   $("problem").textContent=message;$("problem").hidden=!message;
 }
-async function refresh(){
+async function refresh(force=false){
   if(loading)return;
   loading=true;
+  refreshCalendar();
+  refreshTrend(force===true);
   try{state=await api("today");render(state);warn("");}
   catch(e){warn("刷新失败。"+e.message+"。请核对上次更新时间。");}
   finally{loading=false;}
 }
 const modal=$("price-modal"),form=$("price-form");
-$("add-quote").onclick=()=>{
+function openQuote(q){
   if(!state)return;
   form.reset();form.querySelector(".error").textContent="";
   const assets=new Map([["gold","投资金（元/克）"]]);
@@ -130,8 +141,20 @@ $("add-quote").onclick=()=>{
   for(const p of state.plans)if(!assets.has(p.asset))assets.set(p.asset,p.name+"（元/份）");
   form.elements.asset.replaceChildren(...[...assets].map(([v,k])=>new Option(k,v)));
   form.elements.at.value=localTime(Date.now()/1000);
+  $("prefill-note").hidden=!q;
+  if(q){
+    form.elements.channel.value=q.name;
+    form.elements.source.value="本人核对 · "+q.name+"积存金";
+    const age=Date.now()/1000-q.at;
+    if(q.fresh && age>=0 && age<=300){
+      form.elements.ask.value=q.ask;form.elements.bid.value=q.bid;
+      form.elements.at.value=localTime(q.at);
+    }else form.elements.at.value="";
+  }
   modal.showModal();
-};
+}
+$("add-quote").onclick=()=>openQuote(null);
+observations(openQuote,()=>state?.channel_quotes||[]);
 modal.querySelector(".close").onclick=()=>modal.close();
 form.onsubmit=e=>{
   e.preventDefault();
@@ -142,13 +165,13 @@ form.onsubmit=e=>{
 };
 function privacy(hide){
   $("personal").hidden=hide;$("private-note").hidden=!hide;
-  $("privacy").textContent=hide?"显示金额":"隐藏金额";
+  $("privacy").querySelector("span").textContent=hide?"显示金额":"隐藏金额";
   $("privacy").setAttribute("aria-pressed",String(hide));
   localStorage.setItem("hide-personal",String(hide));
 }
 privacy(localStorage.getItem("hide-personal")==="true");
 $("privacy").onclick=()=>privacy(!$("personal").hidden);
-$("reload").onclick=refresh;
+$("reload").onclick=()=>refresh(true);
 document.addEventListener("desk:refresh",refresh);
 function periodic(){if(!document.hidden&&!document.querySelector("dialog[open]"))refresh();}
 document.addEventListener("visibilitychange",periodic);

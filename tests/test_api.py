@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.database import get_db_session, engine, init_db
-from app.models import PriceHistory, AnalysisSignal, PriceSource, PositionState, SourceDiagnostic
+from app.models import PriceHistory, AnalysisSignal, PriceSource, SourceDiagnostic
 from config import settings
 from app.main import app
 from app.access import TOKEN
@@ -1043,15 +1043,30 @@ def test_buy_signal_endpoint_exposes_unified_decision_metrics(client, monkeypatc
     assert data["data"]["suggested_position_pct"] == 8.0
 
 
-def test_index_html_uses_cache_busted_local_assets(client):
-    response = client.get("/")
+def test_signed_in_home_and_old_bookmarks_land_on_today(client):
+    for path in ("/", "/index.html", "/static/index.html"):
+        response = client.get(path)
+        assert response.url.path == "/today"
+        assert response.status_code == 200
+        assert "no-store" in response.headers.get("cache-control", "")
+        assert "今日金衡" in response.text
 
-    assert response.status_code == 200
-    assert "no-store" in response.headers.get("cache-control", "")
-    assert "/static/js/chart.js?v=" in response.text
-    assert "/static/js/candlestick.js?v=" in response.text
-    assert "/static/js/websocket.js?v=" in response.text
-    assert "/static/css/style.css?v=" in response.text
+
+def test_removed_page_assets_are_not_served(client):
+    for path in ("js/chart.js", "js/candlestick.js", "js/websocket.js",
+                 "css/style.css", "css/gold-ui.css", "vendor/chart.min.js"):
+        assert client.get("/static/" + path).status_code == 404
+    assert client.get("/static/vendor/lightweight-charts.standalone.production.js").status_code == 200
+
+
+def test_original_domestic_rules_still_manageable_in_monitor(client):
+    rule = client.post(
+        "/api/alerts?name=watch&rule_type=price_below&threshold=600&channels=system"
+    ).json()["data"]
+    path = "/api/v2/monitor"
+    assert client.get(path).json()["original_rules"][0]["id"] == rule["id"]
+    assert client.patch(f"/api/alerts/{rule['id']}?enabled=false").status_code == 200
+    assert not client.get(path).json()["original_rules"][0]["enabled"]
 
 
 def test_candlestick_invalid_interval_uses_unified_error_payload(client):

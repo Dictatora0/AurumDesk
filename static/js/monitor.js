@@ -13,7 +13,7 @@ const labels={live:"更新中",stale:"停更",closed:"休市",missing:"等待报
   quiet:"夜间静默",cooldown:"冷却中",send:"已触发",authorized:"已授权",ok:"成功"};
 const stamp=s=>s?new Date(s*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}):"暂无";
 const value=(x,d=2)=>x==null?"—":Number(x).toFixed(d);
-let timer, range=90, chart, previousChart="", editing, offset=0, quietLoaded=false;
+let timer, range=90, chart, chartType="candle", chartRows=[], pendingKey, editing, offset=0, quietLoaded=false;
 let latest, drawnKey, drawId=0, updating=false, requested=false;
 let socket, retry, poll;
 function note(msg) {
@@ -34,65 +34,126 @@ function entry(box,title,subtitle) {
   const item=element("div",title,"entry");
   item.append(element("p",subtitle));box.append(item);return item;
 }
+function clearPlot(){
+  if(chart){chart.remove();chart=null;}
+  el("plot").replaceChildren();
+  el("extremes").hidden=true;
+  for(const id of ["ohlc","origin"])write(id,"");
+}
 async function draw(){
-  if(document.hidden || !latest)return;
+  if(document.hidden||!latest)return;
   const days=range;
   const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
   const key=JSON.stringify([days,days?latest.bars_version:latest.version,today]);
-  if(key===drawnKey)return;
+  if(key===drawnKey||key===pendingKey)return;
+  pendingKey=key;
   const id=++drawId;
-  const data=await api(days?"bars?days="+days:"history?symbol=Au99.99");
-  if(id!==drawId || days!==range || document.hidden)return;
-  drawnKey=key;
-  const rows=data.items, last=rows.at(-1);
-  const fingerprint=JSON.stringify([days,rows]);
-  if(fingerprint===previousChart)return;
-  previousChart=fingerprint;
-  if(chart){chart.remove();chart=null;}
-  const container=el("plot");
-  container.replaceChildren();
-  write("chart-label",days?"官方日线":"近 24 小时分时");
-  write("origin",days?"上海黄金交易所 · 按交易日 · "+rows.length+" 条有效日线":"仅展示有效 Au99.99 报价 · 超过 2 分钟的缺口断开");
-  write("ohlc","");
-  if(!last){container.append(element("p","这个时段暂时没有可用行情。"));return;}
-  const lib=window.LightweightCharts;
-  chart=lib.createChart(container,{autoSize:true,layout:{textColor:"#65706b",fontFamily:"-apple-system, sans-serif"},
-    localization:{locale:"zh-CN"},grid:{vertLines:{visible:false},horzLines:{color:"#eef0eb"}},
-    timeScale:{timeVisible:!days,secondsVisible:false,borderVisible:false},rightPriceScale:{borderVisible:false}});
-  const series=chart.addSeries(days?lib.CandlestickSeries:lib.LineSeries,{
-    upColor:"#bf5345",downColor:"#287966",borderVisible:false,wickUpColor:"#bf5345",wickDownColor:"#287966",
-    color:"#966416",lineWidth:2,priceLineVisible:false,lastValueVisible:false});
-  const values=[];
-  for(const r of rows){
-    if(days) values.push({...r,time:r.day});
-    else{
-      const time=r.ts+28800;
-      if(values.length && time-values.at(-1).time>120)values.push({time:time-1});
-      if(!values.length || time>values.at(-1).time)values.push({time,value:r.price});
+  if(!drawnKey){
+    clearPlot();
+    el("plot").append(element("p","正在读取行情…"));
+  }
+  try{
+    const data=await api(days?"bars?days="+days:"history?symbol=Au99.99");
+    if(id!==drawId||document.hidden)return;
+    if(!drawnKey||JSON.stringify(chartRows)!==JSON.stringify(data.items)){
+      chartRows=data.items;
+      renderChart();
     }
+    drawnKey=key;
+  }catch(err){
+    if(id!==drawId)return;
+    drawnKey=null;
+    clearPlot();
+    el("plot").append(element("p","图表读取失败，稍后自动重试。"+err.message));
+  }finally{
+    if(id===drawId)pendingKey=null;
+  }
+}
+function extremes(rows){
+  const box=el("extremes"),last=rows.at(-1);
+  const change=(last.close/rows[0].close-1)*100;
+  const fields=[["区间涨跌",rows.length<2?"—":(change>0?"+":"")+value(change)+"%"],
+    ["最高价",value(Math.max(...rows.map(r=>r.high)))],["最低价",value(Math.min(...rows.map(r=>r.low)))]];
+  box.replaceChildren(...fields.map(([k,v])=>{
+    const item=element("span",k);
+    item.append(element("strong",v));
+    return item;
+  }));
+  box.hidden=false;
+}
+function renderChart(){
+  const rows=chartRows, last=rows.at(-1), days=range;
+  clearPlot();
+  const container=el("plot");
+  if(!last){
+    container.append(element("p",days?"所选区间暂无官方日线，请切换更长区间或查看同步记录。":
+      "近 24 小时暂无有效分时报价，休市期间可切换至日线。"));
+    const action=element("button",days?"查看同步记录":"查看 90 天日线");
+    action.onclick=()=>{
+      if(!days){el("range").querySelector('[data-days="90"]').click();return;}
+      el("sync").parentElement.open=true;
+      el("sync").parentElement.querySelector("summary").focus();
+    };
+    container.append(action);
+    return;
+  }
+  write("origin",days?"上金所 · "+rows[0].day+" — "+last.day+" · "+rows.length+" 个交易日":
+    "仅显示有效报价 · 缺口超过 2 分钟时断开 · 北京时间");
+  if(days)extremes(rows);
+  const lib=window.LightweightCharts,candles=days&&chartType==="candle";
+  chart=lib.createChart(container,{autoSize:true,layout:{textColor:"#5b7069",fontFamily:"-apple-system, sans-serif"},
+    localization:{locale:"zh-CN"},grid:{vertLines:{visible:false},horzLines:{color:"#e8efeb"}},
+    crosshair:{vertLine:{color:"#9baba5"},horzLine:{color:"#9baba5"}},
+    timeScale:{timeVisible:!days,secondsVisible:false,borderVisible:false,
+      lockVisibleTimeRangeOnResize:true,fixLeftEdge:true,fixRightEdge:true,minBarSpacing:.02},
+    rightPriceScale:{borderVisible:false,entireTextOnly:true}});
+  const series=chart.addSeries(candles?lib.CandlestickSeries:days?lib.AreaSeries:lib.LineSeries,{
+    upColor:"#c65546",downColor:"#188363",borderVisible:false,wickUpColor:"#c65546",wickDownColor:"#188363",
+    color:"#946210",lineColor:"#a57117",topColor:"#e4ba5a65",bottomColor:"#e4ba5a04",
+    lineWidth:2,priceLineVisible:false,lastValueVisible:false});
+  const values=[], byTime=new Map();
+  for(const r of rows){
+    const time=days?r.day:r.ts+28800;
+    if(days)values.push(candles?{...r,time}:{time,value:r.close});
+    else{
+      if(values.length && time-values.at(-1).time>120)values.push({time:time-1});
+      if(values.length && time<=values.at(-1).time)continue;
+      values.push({time,value:r.price});
+    }
+    byTime.set(time,r);
   }
   series.setData(values);chart.timeScale().fitContent();
   function caption(row){
-    write("ohlc",days?row.day+"　开 "+value(row.open)+"　高 "+value(row.high)+"　低 "+value(row.low)+"　收 "+value(row.close):
-      stamp(row.ts)+"　"+value(row.price)+" 元/克");
+    const fields=days?[row.day,"开 "+value(row.open),"高 "+value(row.high),"低 "+value(row.low),"收 "+value(row.close)]:
+      [stamp(row.ts),value(row.price)+" 元/克"];
+    el("ohlc").replaceChildren(...fields.map(field=>element("span",field)));
   }
   caption(last);
-  chart.subscribeCrosshairMove(p=>caption(rows.find(r=>days?r.day===p.time:r.ts+28800===p.time)||last));
+  chart.subscribeCrosshairMove(({time})=>{
+    if(time&&typeof time==="object")time=[time.year, String(time.month).padStart(2,"0"),String(time.day).padStart(2,"0")].join("-");
+    caption(byTime.get(time)||last);
+  });
 }
 function renderMarkets(s){
   const dom=s.items["Au99.99"];
-  write("connection","本机服务已连接 · "+(s.at?stamp(s.at):"等待采集"));
+  write("connection",s.at?"最近采集 "+stamp(s.at).replace(/^\d+\//,""):"等待首次采集");
   write("dom-state",labels[dom.state]);write("dom-price",value(dom.price));
-  write("dom-time",(dom.source||"等待国内报价")+"　"+stamp(dom.ts)+(dom.state==="live"?"":"　· 暂停国内提醒"));
+  el("dom-state").dataset.state=dom.state;
+  write("dom-time",(dom.source||"等待国内报价")+(dom.ts?" · "+stamp(dom.ts):"")+(dom.state==="live"?"":" · 暂停国内提醒"));
   el("markets").replaceChildren();
-  for(const key of ["XAU/USD","XAU/CNY","USD/CNY","GC"]){
+  const names={"XAU/USD":"国际现货","USD/CNY":"美元兑人民币","GC":"纽约期金","XAU/CNY":"国际折算"};
+  for(const key of Object.keys(names)){
     const q=s.items[key], box=element("div","","quote"), head=element("div","","head");
-    head.append(element("b",q.contract?"纽约黄金 "+q.contract:key),element("strong",value(q.state==="unavailable"?null:q.price,key==="USD/CNY"?4:2)));
-    box.append(head,element("p",q.unit+" · "+labels[q.state]+" · "+stamp(q.ts)),element("p",q.source||"等待有效输入"));
+    const title=element("b",names[key]),amount=element("div","","foreign-price");
+    title.append(element("small",q.contract||key));
+    head.append(title,element("span",labels[q.state],q.state));
+    amount.append(element("strong",value(q.state==="unavailable"?null:q.price,key==="USD/CNY"?4:2)),element("small",q.unit));
+    const source=[q.source,q.ts&&stamp(q.ts)].filter(Boolean).join(" · ");
+    box.append(head,amount,element("p",source||"等待同期有效报价"));
     el("markets").append(box);
   }
   write("spread",s.spread==null?"暂不可比":value(s.spread)+" 元/克");
-  write("premium",s.premium==null?"国内、现货和汇率须在可比时间内更新":"国内溢价率 "+value(s.premium)+"%");
+  write("premium",s.premium==null?"等待国内金价、国际现货和汇率同步更新":"国内溢价率 "+value(s.premium)+"%");
 }
 const eventNames = {start:"菜单栏应用启动",sleep:"系统即将睡眠",wake:"系统唤醒",
   screen_off:"显示器熄屏",screen_on:"显示器亮屏",ac:"接入电源",battery:"切换至电池",
@@ -143,9 +204,40 @@ function renderRuntime(s){
     entry(quotes,key,first?stamp(first):s.items[key].state==="closed"?"休市，等待开市":"尚无新报价");
   }
 }
+function originalRules(rows){
+  const panel=el("original-rules"),list=el("original-rule-list"),key=JSON.stringify(rows);
+  if(list.dataset.last===key)return;
+  list.dataset.last=key;
+  panel.hidden=!rows.length;
+  list.replaceChildren();
+  const names={price_above:"价格 ≥",price_below:"价格 ≤",rsi_above:"RSI ≥",rsi_below:"RSI ≤",daily_change_abs_gte:"24 小时涨跌幅绝对值 ≥"};
+  for(const r of rows){
+    const unit=r.rule_type.startsWith("price_")?" 元/克":r.rule_type==="daily_change_abs_gte"?"%":"";
+    const item=entry(list,r.name,(names[r.rule_type]||r.rule_type)+" "+r.threshold+unit+" · 冷却 "+r.cooldown_minutes+" 分钟");
+    const ops=element("div","","range");
+    for(const remove of [false,true]){
+      const action=element("button",remove?"删除":r.enabled?"暂停提醒":"恢复提醒");
+      action.type="button";
+      action.onclick=async()=>{
+        if(remove&&!confirm("确认删除原有国内提醒「"+r.name+"」？"))return;
+        action.disabled=true;
+        try{
+          const path="/api/alerts/"+r.id+(remove?"":"?enabled="+!r.enabled);
+          const response=await fetch(path,{method:remove?"DELETE":"PATCH"});
+          if(!response.ok)throw Error("操作失败，请刷新后重试");
+          await refresh();
+        }catch(e){note(e.message);}
+        finally{action.disabled=false;}
+      };
+      ops.append(action);
+    }
+    item.append(ops);
+  }
+}
 function showRules(rows){
   const body=el("rules-body");
   body.replaceChildren();
+  const cols=el("rules").querySelectorAll("th");
   for(const r of rows){
     const tr=element("tr",""), pct=["up","down"].includes(r.mode);
     const mode=({up:"涨幅 ≥",down:"跌幅 ≥",above:"价格 ≥",below:"价格 ≤"})[r.mode];
@@ -162,10 +254,13 @@ function showRules(rows){
     if(r.waiting)state.append(element("p",r.waiting));
     button(ops,"编辑",()=>edit(r));
     button(ops,"删除",async()=>{if(confirm("删除这条提醒规则？")){await api("rules/"+r.id,"DELETE");await refresh();}});
-    tr.append(state,ops);body.append(tr);
+    tr.append(state,ops);
+    Array.from(tr.cells).forEach((cell,i)=>cell.dataset.label=cols[i].textContent);
+    body.append(tr);
   }
 }
 function edit(r){
+  clearPreview();
   editing=r;
   const f=el("edit");f.reset();write("form-error","");
   if(r)for(const k of ["symbol","mode","threshold","major","minutes","cooldown"])f.elements[k].value=r[k]??"";
@@ -197,12 +292,25 @@ el("test").onclick=async()=>{
   try{await api("test","POST");note("已请求测试，请在本机通知记录核对结果");await refresh();}
   catch(err){note(err.message);}
 };
-el("range").onclick=e=>{
-  if(!e.target.dataset.days)return;
-  range=Number(e.target.dataset.days);
-  for(const button of el("range").children)button.classList.toggle("on",button===e.target);
-  draw().catch(err=>note(err.message));
-};
+function selectSegment(group,attribute,choose){
+  const buttons=el(group).querySelectorAll("button");
+  for(const button of buttons)button.onclick=()=>{
+    if(button.getAttribute("aria-pressed")==="true")return;
+    for(const item of buttons)item.setAttribute("aria-pressed",item===button);
+    choose(button.dataset[attribute]);
+  };
+}
+selectSegment("range","days",days=>{
+  range=Number(days);
+  drawId++;pendingKey=drawnKey=null;
+  el("chart-type").hidden=!range;
+  write("chart-label",range?"官方日线":"近 24 小时分时");
+  void draw();
+});
+selectSegment("chart-type","style",style=>{
+  chartType=style;
+  if(drawnKey)renderChart();
+});
 async function old(){
   const data=await api("legacy?offset="+offset);
   for(const q of data.items)entry(el("old"),q.timestamp+"　"+value(q.price_cny_per_gram),"旧版混合报价");
@@ -223,6 +331,7 @@ async function refresh(){
     if(!quietLoaded){for(const key of ["start","end"])el("quiet").elements[key].value=s[key];quietLoaded=true;}
     write("auth",s.notify?"Mac 通知 · "+(labels[s.permission]||s.permission):"通知已关闭");
     el("test").disabled=!s.notify;
+    originalRules(s.original_rules);
     const rules=JSON.stringify(s.rules);
     if(el("rules-body").dataset.last!==rules){showRules(s.rules);el("rules-body").dataset.last=rules;}
     const openYears = [...el("coverage").children].filter(v=>v.open).map(v=>v.dataset.year);
@@ -410,3 +519,44 @@ else if(query.has("legacy")){
   warning.hidden=false;
   if(validID("plan"))link(warning,"前往原计划","/ledger#plan-"+query.get("plan"));
 }
+
+let previewId=0;
+function clearPreview(){
+  ++previewId;
+  el("test-rule").disabled=false;
+  el("rule-results").replaceChildren();
+}
+el("edit").addEventListener("input",clearPreview);
+el("editor").addEventListener("close",clearPreview);
+el("test-rule").onclick=async()=>{
+  const f=el("edit"),out=el("rule-results");
+  if(!f.reportValidity())return;
+  const id=++previewId;
+  const draft=Object.fromEntries(new FormData(f));
+  if(!draft.major)draft.major=null;
+  el("test-rule").disabled=true;
+  out.replaceChildren(element("p","正在核对本地报价…"));
+  try{
+    const r=await api("rules/simulate?days="+el("test-days").value,"POST",draft);
+    if(id!==previewId)return;
+    const n=r.counts;
+    out.replaceChildren(element("strong",r.eligible?"预计提醒 "+n.send+" 次，含重大 "+n.major+" 次":"样本不足，无法判断"),
+      element("p","有报价 "+r.observed_days+" 个自然日，参与判断 "+r.eligible+" 笔，缺基准 "+r.missing_base+" 笔。"));
+    if(r.eligible){
+      out.append(element("p","静默 "+n.quiet+" 次，冷却 "+n.cooldown+" 次。"));
+      if(r.recent.length){
+        const list=element("details","");
+        list.append(element("summary","最近 "+r.recent.length+" 次触发"));
+        for(const e of r.recent){
+          const unit=["up","down"].includes(draft.mode)?"%":"";
+          list.append(element("p",stamp(e.at)+"　"+(e.contract||draft.symbol)+" "+value(e.value)+unit+"　"+
+            (e.level===2?"重大 · ":"")+(e.reason==="send"?"预计提醒":labels[e.reason])));
+        }
+        out.append(list);
+      }
+    }
+    if(r.first)out.append(element("p",stamp(r.first)+" 至 "+stamp(r.last)));
+    out.append(element("p","假定从窗口起点启用并即时受理，使用已保存的静默时段。只统计本机有效采样，空档无法判断。模拟不会保存规则或通知。"));
+  }catch(e){if(id===previewId)out.replaceChildren(element("p",e.message));}
+  finally{if(id===previewId)el("test-rule").disabled=false;}
+};

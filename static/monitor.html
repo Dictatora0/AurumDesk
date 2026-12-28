@@ -7,26 +7,42 @@
   <link rel="stylesheet" href="/static/css/monitor.css">
   <script src="/static/vendor/lightweight-charts.standalone.production.js" defer></script>
   <script src="/static/js/monitor.js" defer></script>
+<link rel="stylesheet" href="/static/css/desk.css">
 </head>
 <body>
 <header><div class="wrap">
-  <strong class="brand"><svg width="33" height="30" viewBox="0 0 33 30" aria-hidden="true"><path fill="#dfb751" d="M12 2h10l4 10H8zM4 15h10l3 11H0zm14 0h11l4 11H21z"/></svg>AurumDesk</strong>
-  <nav><a href="/today">今日</a><a href="/ledger">个人账本</a><a href="/monitor" aria-current="page">行情监控</a><a href="#rules">提醒设置</a><a href="#runtime">运行自检</a><a href="#log">活动记录</a><a href="/review">周报与复盘</a><a href="/">详细分析 ↗</a></nav>
+  <strong class="brand"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#gold"/></svg>AurumDesk</strong>
+  <nav aria-label="主导航">
+    <a href="/today"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#today"/></svg>今日</a>
+    <a href="/monitor" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#monitor"/></svg>行情监控</a>
+    <a href="/ledger"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#ledger"/></svg>个人账本</a>
+    <a href="/review"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#review"/></svg>周报与复盘</a>
+  </nav>
   <small id="connection">正在连接本机服务</small>
 </div></header>
 <main class="wrap">
+  <div class="title head"><h1>行情监控</h1><div class="tools">
+    <a href="#rules"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#bell"/></svg>提醒设置</a>
+    <a href="#runtime"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#check"/></svg>运行自检</a>
+    <a href="#log"><svg class="icon" aria-hidden="true"><use href="/static/desk.svg#log"/></svg>活动记录</a>
+  </div></div>
   <p id="legacy-alert" role="status" hidden>这条旧通知缺少编号，无法定位原事件。请在活动记录中核对。</p>
   <p id="notice" role="status" hidden></p>
-  <section class="grid">
+  <section class="grid dashboard">
     <article>
-      <div class="head"><h1>上海金交所 <span>Au99.99</span></h1><span id="dom-state"></span></div>
+      <div class="head"><h2>上海金交所 <span>Au99.99</span></h2><span id="dom-state"></span></div>
       <div class="price"><strong id="dom-price">—</strong> 元 / 克</div>
       <p id="dom-time">等待第一笔报价</p>
       <div class="head chart-head"><h2 id="chart-label">官方日线</h2>
-        <div class="range" id="range">
-          <button data-days="0">分时</button><button data-days="30">1 月</button><button data-days="90" class="on">3 月</button><button data-days="365">1 年</button><button data-days="3650">全部</button>
+        <div id="chart-type" class="segments" role="group" aria-label="日线图类型">
+          <button data-style="candle" aria-pressed="true">K 线</button>
+          <button data-style="area" aria-pressed="false">收盘线</button>
+        </div>
+        <div class="segments" role="group" aria-label="行情区间" id="range">
+          <button data-days="0" aria-pressed="false">分时</button><button data-days="30" aria-pressed="false">30 天</button><button data-days="90" aria-pressed="true">90 天</button><button data-days="365" aria-pressed="false">1 年</button><button data-days="10000" aria-pressed="false">全部</button>
         </div></div>
-      <div id="ohlc"></div><div id="plot"></div>
+      <div id="ohlc"></div><div id="plot" aria-label="上海金交所 Au99.99 价格图"></div>
+      <div id="extremes" hidden></div>
       <p id="origin" class="foot"></p>
     </article>
     <aside><h2>国际行情</h2><p>各品种独立更新 · 北京时间</p><div id="markets"></div>
@@ -57,7 +73,10 @@
       <small id="auth"></small><button type="button" id="test">测试本机通知</button></form>
     <p>时区为上海。起止时间相同关闭静默。接电持续监控开关位于菜单栏。</p>
     <div class="scroll"><table><thead><tr><th>品种</th><th>条件</th><th>普通</th><th>重大</th><th>冷却</th><th>状态</th><th>操作</th></tr></thead><tbody id="rules-body"></tbody></table></div>
-    <a href="/#custom-alert-form">查看原有国内规则 ↗</a>
+    <details id="original-rules" hidden>
+      <summary>原有国内提醒</summary>
+      <div id="original-rule-list"></div>
+    </details>
   </section>
   <section class="panel" id="log">
     <h2>活动记录</h2><p>系统接受通知后，能否看到横幅还取决于 Mac 通知设置和专注模式。</p>
@@ -87,6 +106,10 @@
   <label>普通阈值<input name="threshold" step="any" type="number" min="0.000001" required></label>
   <label>重大阈值<input name="major" step="any" type="number" min="0.000001" placeholder="可选"></label>
   <label>冷却（分钟）<input name="cooldown" type="number" min="0" max="1440" value="30" required></label>
+  <div class="rule-preview">
+    <div class="head"><select id="test-days" aria-label="模拟天数"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option></select><button type="button" id="test-rule">历史模拟</button></div>
+    <div id="rule-results" role="status"></div>
+  </div>
   <p id="form-error" role="alert"></p><div class="head"><button type="button" id="cancel">取消</button><button class="primary">保存规则</button></div>
 </form></dialog>
 </body></html>

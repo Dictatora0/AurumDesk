@@ -177,13 +177,19 @@ def _compare(db, key, horizon, slip, now):
     fees = Fees(inp)
     if not channel or not fees.known or not inp.get("step") or inp.get("price"):
         return gap("缺当时的真实渠道、交易单位或费用依据，假设报价不可验证")
+    if case.get("executable_quantity") is None:
+        return gap("当时缺少可执行数量，无法验证该方案")
     if now < end:
         return gap("尚未到达评估日", "pending")
 
     # Freeze the information set at the evaluation instant. Back-dated entries,
     # later corrections and later revocations cannot improve the sample.
     def local(ts):
-        return datetime.fromtimestamp(ts, SH).isoformat(" ", timespec="seconds")
+        return (
+            datetime.fromtimestamp(ts, SH)
+            .replace(tzinfo=None)
+            .isoformat(" ", timespec="seconds")
+        )
 
     quotes = [
         dict(q)
@@ -201,9 +207,13 @@ def _compare(db, key, horizon, slip, now):
     buy = r["side"] == "buy"
     field = "ask" if buy else "bid"
     entry = next((q for q in quotes if q[field] and q["created"] < end), None)
-    marks = [
-        q for q in quotes if q["bid"] and entry and q["created"] >= entry["created"]
-    ]
+    # A late recording of an older quote must not replace a newer observed price.
+    marks = []
+    for q in quotes:
+        if not entry or not q["bid"] or q["created"] < entry["created"]:
+            continue
+        if q["at"] >= entry["at"] and (not marks or q["at"] >= marks[-1]["at"]):
+            marks.append(q)
     if not entry or not marks or marks[-1]["at"][:10] != local(end)[:10]:
         return gap("需要判断后的同渠道成交参考价及评估日卖出报价")
     px = D(entry[field])
@@ -271,4 +281,116 @@ def _compare(db, key, horizon, slip, now):
         hold=simulate(ZERO),
         plan=plan,
         plan_note=None if plan else "无同期计划目标或合格参考价，原计划不可验证",
+    )
+
+
+def _distribution(values):
+    from statistics import median
+
+    return dict(
+        count=len(values),
+        better=sum(v > 0 for v in values),
+        equal=sum(v == 0 for v in values),
+        worse=sum(v < 0 for v in values),
+        median=money(median(values)) if values else None,
+    )
+
+
+def _actual(db, row, replay, now):
+    """Value only documented fills known by the horizon and still valid today."""
+    start, stop, channel = replay["start"], replay["end"], replay["channel"]
+    if now < stop:
+        return None, "未到期"
+    if not channel:
+        return None, "未指定渠道"
+    trades = db.execute(
+        """SELECT e.* FROM decision_outcomes o
+        JOIN ledger_entries e ON o.trade_id=e.id
+        WHERE o.decision_id=? AND o.created<=? ORDER BY o.id""",
+        (row["id"], stop),
+    ).fetchall()
+    if not trades:
+        return None, "窗口内无关联成交"
+    # A revoked leg cannot silently disappear from an otherwise profitable set.
+    valid = [t for t in trades if t["state"] == "active" and t["created"] <= stop]
+    if {t["sequence"] for t in trades} != {t["sequence"] for t in valid}:
+        return None, "成交已变更或待核对"
+    end = datetime.fromtimestamp(stop, SH).replace(tzinfo=None).isoformat(" ")
+    marks = db.execute(
+        """SELECT bid,at,created FROM channel_quotes
+        WHERE asset=? AND channel=? AND bid IS NOT NULL AND at BETWEEN ? AND ?
+          AND created<=? AND (revoked IS NULL OR revoked>?)
+        ORDER BY at DESC,id DESC""",
+        (row["asset"], channel, end[:10], end, stop, stop),
+    )
+    for mark in marks:
+        when = int(datetime.fromisoformat(mark["at"]).replace(tzinfo=SH).timestamp())
+        if 0 <= mark["created"] - when <= 300:
+            break
+    else:
+        return None, "缺评估日同渠道卖价"
+    result = ZERO
+    for t in valid:
+        data = json.loads(t["data"])
+        at = int(datetime.fromisoformat(t["at"]).replace(tzinfo=SH).timestamp())
+        if not (
+            start <= at <= when
+            and data["channel"] == channel
+            and t["side"] == row["side"]
+            and t["asset"] == row["asset"]
+        ):
+            return None, "渠道不匹配或报价早于成交"
+        value = D(data["quantity"]) * D(mark["bid"]) - cash(data)
+        result += value if row["side"] == "buy" else -value
+    return money(result), None
+
+
+def performance(db, days, horizon, slippage, now):
+    since = now - days * 86400
+    cases = db.execute(
+        """SELECT id,visible_at,side,asset,automatic FROM decision_snapshots
+        WHERE visible_at BETWEEN ? AND ? ORDER BY visible_at DESC,id DESC LIMIT 201""",
+        (since, now),
+    ).fetchall()
+    rows, hold, plan, actual = [], [], [], []
+    with localcontext() as ctx:
+        ctx.prec = 54
+        for row in cases[:200]:
+            replay = compare(db, row["id"], horizon, slippage, now)
+            against_hold = against_plan = None
+            if replay["state"] == "valid":
+                delta = D(replay["decision"]["delta"])
+                against_hold = delta - D(replay["hold"]["delta"])
+                hold.append(against_hold)
+                if replay["plan"]:
+                    against_plan = delta - D(replay["plan"]["delta"])
+                    plan.append(against_plan)
+            filled, note = _actual(db, row, replay, now)
+            if filled is not None:
+                actual.append(D(filled))
+            rows.append(
+                dict(
+                    row,
+                    state=replay["state"],
+                    channel=replay["channel"],
+                    reason=replay.get("reason"),
+                    vs_hold=money(against_hold),
+                    vs_plan=money(against_plan),
+                    actual=filled,
+                    actual_note=note,
+                )
+            )
+    return dict(
+        as_of=now,
+        days=days,
+        horizon=horizon,
+        slippage=slippage,
+        total=len(rows),
+        truncated=len(cases) > len(rows),
+        pending=sum(r["state"] == "pending" for r in rows),
+        missing=sum(r["state"] == "missing" for r in rows),
+        vs_hold=_distribution(hold),
+        vs_plan=_distribution(plan),
+        actual=_distribution(actual),
+        rows=rows,
     )
