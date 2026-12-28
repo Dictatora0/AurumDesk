@@ -34,7 +34,9 @@
 | `./manage.sh app restart` | 等待正常退出，再从原路径启动 |
 | `./manage.sh app stop` | 请求正常退出，重复执行不会启动应用 |
 
-脚本在 `~/Applications/` 和 `/Applications/` 中识别 AurumDesk 与 GoldPrice，并检查应用标识和链接指向。若运行的是构建目录里的副本或有多份应用同时运行，脚本会中止。请先从相应菜单栏退出多余的副本。预览仓库里的网页改动请用[隔离预览](development.md#隔离预览)。
+脚本在 `~/Applications/` 和 `/Applications/` 中识别 AurumDesk 与 GoldPrice，并检查应用标识和链接指向。若运行的是构建目录里的副本或有多份应用同时运行，脚本会中止。请先从相应菜单栏退出多余的副本。
+
+首次使用终端时，请先看[进入项目目录与常用命令速查](commands.md#常用命令速查)。查看仓库里的网页改动请用[独立预览](commands.md#预览最新网页)。
 
 ## 从菜单栏开始
 

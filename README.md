@@ -2,7 +2,7 @@
 
 在 Mac 菜单栏查看国内、国际金价，收到提醒后核对渠道报价和预算，把实际成交记入本机账本，再按周复盘。应用不会向银行或券商提交委托。
 
-**Mac 版 1.7.2 · 构建 11 · SQLite 工作库 v9**　[使用指南](docs/personal.md) · [文档目录](docs/README.md) · [开发与测试](docs/development.md) · [版本验收](docs/acceptance-1.7.md)
+**Mac 版 1.7.2 · 构建 11 · SQLite 工作库 v9**　[使用指南](docs/personal.md) · [命令手册](docs/commands.md) · [文档目录](docs/README.md) · [开发与测试](docs/development.md) · [版本验收](docs/acceptance-1.7.md)
 
 ## 开始使用
 
@@ -13,7 +13,7 @@
 
 **日常启停**　有项目源码时，可在访达双击[启动金衡.command](启动金衡.command)或[停止金衡.command](停止金衡.command)。这两个入口控制[已安装的菜单栏应用](docs/mac-monitor.md#启动和停止)，退出后将停止监控。
 
-**查看最新源码**　在[准备好开发环境](docs/development.md#准备环境)后，执行 `./manage.sh start --open` 打开「今日」，执行 `./manage.sh stop` 结束[独立预览](docs/development.md#隔离预览)。预览默认联网查看公开行情，使用单独的账本。
+**查看最新源码**　在[准备好开发环境](docs/development.md#准备环境)后，执行 `./manage.sh start --open` 打开「今日」，执行 `./manage.sh stop` 结束[独立预览](docs/commands.md#预览最新网页)。预览默认联网查看公开行情，使用单独的账本。
 
 ![今日页同时显示两地报价、上金所收盘走势、宏观日历和个人预算](docs/images/today-1.7.2.png)
 
